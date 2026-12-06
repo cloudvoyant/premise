@@ -44,6 +44,17 @@ workspace:
 
 The list is ordered. Conflicts between managers in the same ecosystem are checked when registered backends are resolved for a release.
 
+Optional repository release behavior belongs under `workspace.release`:
+
+```yaml
+workspace:
+  release:
+    floating_major_tags: true
+    keep_v0: true
+```
+
+`floating_major_tags` advances the matching `vMAJOR` tag (such as `v0` or `v1`) after each stable GitHub release succeeds. `keep_v0` keeps breaking conventional commits on `v0.x.y` repositories within `v0` and blocks `pm version bump major` until disabled. Both default to `false`.
+
 ## Implementation Details
 
 `LoadManifest` uses YAML known-field checking, rejects multiple YAML documents, normalizes nil project and template slices, and then calls `Config.Validate`. Unknown keys therefore fail instead of being silently ignored.

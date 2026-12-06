@@ -75,6 +75,8 @@ Release loads `premise.yaml`, resolves explicitly selected registered backends, 
 
 `PlanStableRelease` reads tags and compares the current version with the next version. It reuses a stable tag at `HEAD`. When no stable tag exists, it uses `v0.0.0` as the version baseline and plans the first feature release as `v0.1.0`.
 
+When `workspace.release.floating_major_tags` is `true`, stable publication (`PublishRelease`, `PublishGitHubRelease`, and `PublishStableRelease`) force-pushes the matching `vMAJOR` tag on `origin` after GoReleaser succeeds. Release candidates, failed publications, and older stable releases when a higher stable tag in the same major already exists leave `vMAJOR` unchanged. If pushing `vMAJOR` fails, Premise restores the local ref and returns an error.
+
 GoReleaser configuration is written to a temporary file. Release calls the Mise subprocess boundary directly to resolve a pinned GoReleaser tool environment; it does not call the public Task module entry points. Package-registry credentials are removed, while GitHub credentials are added explicitly. Temporary configuration is removed after execution.
 
 `BuildReleaseArtifacts` uses GoReleaser snapshot mode. It builds the configured artifacts but neither tags nor publishes them. If no backend contributes downloadable artifacts, it skips the build.

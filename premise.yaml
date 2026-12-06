@@ -10,6 +10,8 @@ workspace:
     tasks: mise
     infra: pulumi
     versioning: svu
+  release:
+    floating_major_tags: true
   projects:
     - name: premise
       template: cloudvoyant/premise-go:premise-cobra-cli

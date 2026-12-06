@@ -161,6 +161,11 @@ func PublishRelease(ctx context.Context, root string, options ReleasePublishOpti
 	if err := runGoReleaserWithFiles(ctx, root, plugins, files, false, stdout, stderr); err != nil {
 		return ReleasePlan{}, fmt.Errorf("publish GitHub release: %w", err)
 	}
+	if options.Channel == "stable" {
+		if err := advanceFloatingMajorTag(ctx, root, manifest, plan.Version, stdout); err != nil {
+			return ReleasePlan{}, err
+		}
+	}
 	return plan, nil
 }
 
@@ -213,12 +218,15 @@ func PublishGitHubRelease(ctx context.Context, root string, stdout, stderr io.Wr
 	if err != nil || plan.Skip {
 		return plan, err
 	}
-	_, plugins, err := loadReleaseBackends(root)
+	manifest, plugins, err := loadReleaseBackends(root)
 	if err != nil {
 		return ReleasePlan{}, fmt.Errorf("resolve package managers: %w", err)
 	}
 	if err := executeGoReleaser(ctx, root, plugins, false, stdout, stderr); err != nil {
 		return ReleasePlan{}, fmt.Errorf("publish GitHub release: %w", err)
+	}
+	if err := advanceFloatingMajorTag(ctx, root, manifest, plan.Version, stdout); err != nil {
+		return ReleasePlan{}, err
 	}
 	return plan, nil
 }
@@ -382,12 +390,15 @@ func PublishStableRelease(ctx context.Context, root string, stdout, stderr io.Wr
 	if err != nil || plan.Skip {
 		return plan, err
 	}
-	_, plugins, err := loadReleaseBackends(root)
+	manifest, plugins, err := loadReleaseBackends(root)
 	if err != nil {
 		return ReleasePlan{}, fmt.Errorf("resolve package managers: %w", err)
 	}
 	if err := executeGoReleaser(ctx, root, plugins, false, stdout, stderr); err != nil {
 		return ReleasePlan{}, fmt.Errorf("publish GitHub release: %w", err)
+	}
+	if err := advanceFloatingMajorTag(ctx, root, manifest, plan.Version, stdout); err != nil {
+		return ReleasePlan{}, err
 	}
 	for _, plugin := range plugins {
 		if !plugin.SupportsPackages() {
@@ -454,6 +465,8 @@ var releaseVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.
 var executeGoReleaser = runGoReleaser
 
 var pushReleaseTag = createAndPushReleaseTag
+
+var pushFloatingMajorTag = updateAndPushFloatingMajorTag
 
 func publishReleaseCandidate(ctx context.Context, root string, kind ProjectKind, stdout, stderr io.Writer) error {
 	_, plugins, err := loadReleaseBackends(root)
@@ -953,6 +966,119 @@ func createAndPushReleaseTag(ctx context.Context, root, version string, auth tra
 		return fmt.Errorf("push release tag %s: %w", version, err)
 	}
 	return nil
+}
+
+func advanceFloatingMajorTag(ctx context.Context, root string, manifest Config, version string, stdout io.Writer) error {
+	if !manifest.FloatingMajorTags() || !stableVersionPattern.MatchString(version) {
+		return nil
+	}
+	return pushFloatingMajorTag(ctx, root, version, releaseAuthentication(), stdout)
+}
+
+func updateAndPushFloatingMajorTag(ctx context.Context, root, version string, auth transport.AuthMethod, stdout io.Writer) (resultErr error) {
+	if !stableVersionPattern.MatchString(version) {
+		return fmt.Errorf("floating major tag requires a stable vMAJOR.MINOR.PATCH version, got %q", version)
+	}
+	if auth == nil {
+		return errors.New("GITHUB_TOKEN or GH_TOKEN is required to push a floating major tag")
+	}
+	parsed, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	if err != nil {
+		return fmt.Errorf("parse release version %q: %w", version, err)
+	}
+	majorTag := fmt.Sprintf("v%d", parsed.Major())
+
+	repository, err := git.PlainOpenWithOptions(root, &git.PlainOpenOptions{DetectDotGit: true})
+	if err != nil {
+		return fmt.Errorf("open release repository: %w", err)
+	}
+	higherTag, err := higherStableTagInMajor(repository, parsed)
+	if err != nil {
+		return err
+	}
+	if higherTag != "" {
+		if stdout != nil {
+			fmt.Fprintf(stdout, "Skipping floating major tag %s: newer stable tag %s exists\n", majorTag, higherTag)
+		}
+		return nil
+	}
+
+	tagRef, err := repository.Tag(version)
+	if err != nil {
+		return fmt.Errorf("resolve release tag %s: %w", version, err)
+	}
+	targetHash := tagRef.Hash()
+	if annotated, tagErr := repository.TagObject(targetHash); tagErr == nil {
+		targetHash = annotated.Target
+	}
+
+	majorRefName := plumbing.NewTagReferenceName(majorTag)
+	previousRef, prevErr := repository.Reference(majorRefName, false)
+	if prevErr != nil && !errors.Is(prevErr, plumbing.ErrReferenceNotFound) {
+		return fmt.Errorf("inspect local floating major tag %s: %w", majorTag, prevErr)
+	}
+	if err := repository.Storer.SetReference(plumbing.NewHashReference(majorRefName, targetHash)); err != nil {
+		return fmt.Errorf("set local floating major tag %s: %w", majorTag, err)
+	}
+	defer func() {
+		if resultErr == nil {
+			return
+		}
+		if previousRef != nil {
+			if restoreErr := repository.Storer.SetReference(previousRef); restoreErr != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restore local floating major tag %s: %w", majorTag, restoreErr))
+			}
+			return
+		}
+		if removeErr := repository.Storer.RemoveReference(majorRefName); removeErr != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("remove unpushed local floating major tag %s: %w", majorTag, removeErr))
+		}
+	}()
+
+	remote, err := repository.Remote("origin")
+	if err != nil {
+		return fmt.Errorf("open origin remote: %w", err)
+	}
+	refspec := gitconfig.RefSpec("+refs/tags/" + majorTag + ":refs/tags/" + majorTag)
+	if err := remote.PushContext(ctx, &git.PushOptions{
+		Auth:     auth,
+		Force:    true,
+		RefSpecs: []gitconfig.RefSpec{refspec},
+	}); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		return fmt.Errorf("push floating major tag %s: %w", majorTag, err)
+	}
+	if stdout != nil {
+		fmt.Fprintf(stdout, "Updated floating major tag %s -> %s\n", majorTag, version)
+	}
+	return nil
+}
+
+func higherStableTagInMajor(repository *git.Repository, target *semver.Version) (string, error) {
+	tags, err := repository.Tags()
+	if err != nil {
+		return "", fmt.Errorf("list release tags: %w", err)
+	}
+	highestTag := ""
+	var highest *semver.Version
+	err = tags.ForEach(func(reference *plumbing.Reference) error {
+		name := reference.Name().Short()
+		if !stableVersionPattern.MatchString(name) {
+			return nil
+		}
+		candidate, parseErr := semver.StrictNewVersion(strings.TrimPrefix(name, "v"))
+		if parseErr != nil || candidate.Major() != target.Major() {
+			return nil
+		}
+		if candidate.GreaterThan(target) && (highest == nil || candidate.GreaterThan(highest)) {
+			highest = candidate
+			highestTag = name
+		}
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("inspect release tags: %w", err)
+	}
+	return highestTag, nil
 }
 
 func fetchReleaseTags(ctx context.Context, repository *git.Repository, auth transport.AuthMethod) error {

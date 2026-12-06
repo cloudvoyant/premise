@@ -55,7 +55,7 @@ Publish from a clean checkout after checks pass:
 pm release
 ```
 
-Generated workflows use `cloudvoyant/premise@v0` and install the latest stable CLI by default. Premise moves the major action tag after each successful stable GitHub release. Client repositories do not need to edit workflow references for each release.
+Generated workflows use `cloudvoyant/premise@v0` and install the latest stable CLI by default. Premise enables `workspace.release.floating_major_tags: true` in `premise.yaml`, so `pm release` moves the major tag after each successful stable GitHub release. Other GitHub Action repositories can enable the same setting so consumers can pin `@v0` or `@v1` without editing workflow references for each release.
 
 The generated main-branch workflow publishes stable releases. It creates or reuses the release tag, publishes downloadable files, then publishes eligible language packages.
 

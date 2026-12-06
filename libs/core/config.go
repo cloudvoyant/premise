@@ -59,6 +59,13 @@ type Workspace struct {
 	Projects        []Project       `yaml:"projects"`
 	Infra           *Infrastructure `yaml:"infra,omitempty"`
 	Deployment      *Deployment     `yaml:"deployment,omitempty"`
+	Release         *Release        `yaml:"release,omitempty"`
+}
+
+// Release holds optional repository release behavior.
+type Release struct {
+	FloatingMajorTags bool `yaml:"floating_major_tags,omitempty"`
+	KeepV0            bool `yaml:"keep_v0,omitempty"`
 }
 
 type Providers struct {
@@ -155,6 +162,16 @@ var validPlatforms = map[string]struct{}{"linux": {}, "macos": {}, "windows": {}
 // IsPublic treats an omitted setting as public.
 func (declaration *PackageDeclaration) IsPublic() bool {
 	return declaration == nil || declaration.Public == nil || *declaration.Public
+}
+
+// FloatingMajorTags reports whether stable releases advance floating vMAJOR tags.
+func (manifest Config) FloatingMajorTags() bool {
+	return manifest.Workspace.Release != nil && manifest.Workspace.Release.FloatingMajorTags
+}
+
+// KeepV0 reports whether v0 repositories block automatic and manual major bumps.
+func (manifest Config) KeepV0() bool {
+	return manifest.Workspace.Release != nil && manifest.Workspace.Release.KeepV0
 }
 
 func NewManifest(name string) Config {
