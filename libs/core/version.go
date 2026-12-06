@@ -6,9 +6,11 @@ package core
 //   - restrict repository baselines to strict stable vMAJOR.MINOR.PATCH tags.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -153,12 +155,19 @@ var (
 )
 
 func calculateVersion(root string, action versionAction, prerelease ...string) (string, error) {
+	keepV0, err := readKeepV0(root)
+	if err != nil {
+		return "", err
+	}
 	stableTag, err := latestStableVersionTag(root)
 	if err != nil {
 		return "", fmt.Errorf("resolve stable version baseline: %w", err)
 	}
+	if keepV0 && action == versionActionMajor && isV0Baseline(stableTag) {
+		return "", errors.New("major version bump is blocked while workspace.release.keep_v0 is true; disable keep_v0 in premise.yaml before bumping to v1.0.0")
+	}
 	if stableTag == "" {
-		return calculateVirtualBaseline(root, action, prerelease...)
+		return calculateVirtualBaseline(root, action, keepV0, prerelease...)
 	}
 	var calculate func(...svu.Option) (string, error)
 	switch action {
@@ -178,6 +187,9 @@ func calculateVersion(root string, action versionAction, prerelease ...string) (
 		svu.WithPrefix("v"),
 		svu.ForAllBranches(),
 		svu.WithDirectories("."),
+	}
+	if keepV0 && action == versionActionNext {
+		options = append(options, svu.KeepV0())
 	}
 	for _, value := range prerelease {
 		options = append(options, svu.WithPreRelease(value))
@@ -204,7 +216,7 @@ func calculateVersion(root string, action versionAction, prerelease ...string) (
 	return version, nil
 }
 
-func calculateVirtualBaseline(root string, action versionAction, prerelease ...string) (string, error) {
+func calculateVirtualBaseline(root string, action versionAction, keepV0 bool, prerelease ...string) (string, error) {
 	if action == versionActionCurrent {
 		return "v0.0.0", nil
 	}
@@ -242,6 +254,8 @@ func calculateVirtualBaseline(root string, action versionAction, prerelease ...s
 	}
 	if action != versionActionNext {
 		bump = action
+	} else if keepV0 && bump == versionActionMajor {
+		bump = versionActionMinor
 	}
 	version := *semver.MustParse("0.0.0")
 	switch bump {
@@ -291,6 +305,28 @@ func latestStableVersionTag(root string) (string, error) {
 		return "", nil
 	}
 	return latestTag, nil
+}
+
+func readKeepV0(root string) (bool, error) {
+	manifestPath := filepath.Join(root, ManifestFilename)
+	if _, err := os.Stat(manifestPath); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("inspect version manifest: %w", err)
+	}
+	manifest, err := LoadManifest(manifestPath)
+	if err != nil {
+		return false, fmt.Errorf("load version manifest: %w", err)
+	}
+	return manifest.KeepV0(), nil
+}
+
+func isV0Baseline(stableTag string) bool {
+	if stableTag == "" {
+		return true
+	}
+	parsed, err := semver.StrictNewVersion(strings.TrimPrefix(stableTag, "v"))
+	return err == nil && parsed.Major() == 0
 }
 
 func isASCIIDigits(value string) bool {

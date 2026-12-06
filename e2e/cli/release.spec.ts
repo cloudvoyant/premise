@@ -3,7 +3,7 @@
  * @module-tag cli
  * @module-tag release
  */
-import { chmod, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HttpCassetteProxy } from "../../libs/testutils/cassette-proxy.js";
@@ -27,49 +27,6 @@ import { assertPrivateFixtureRepo, fixtureGithubRepo } from "../../libs/tsutils/
 // Fixtures -------------------------------------------------------------------
 
 const SOURCE_ONLY_FIXTURE = join(TESTDATA_ROOT, "workspaces/source-only");
-
-const ACTION_TAG_SCENARIOS = [
-  {
-    name: "advances an existing v<major> tag on stable releases",
-    version: "v0.6.0",
-    existing: "true",
-    failure: "",
-    want: "api --method PATCH repos/cloudvoyant/premise/git/refs/tags/v0 -f sha=0123456789012345678901234567890123456789 -F force=true",
-    fails: false,
-  },
-  {
-    name: "creates a new v<major> tag on the first release",
-    version: "v1.0.0",
-    existing: "false",
-    failure: "",
-    want: "api --method POST repos/cloudvoyant/premise/git/refs -f ref=refs/tags/v1 -f sha=0123456789012345678901234567890123456789",
-    fails: false,
-  },
-  {
-    name: "rejects RC versions from updating major tags",
-    version: "v0.6.0-rc.1",
-    existing: "",
-    failure: "",
-    want: "",
-    fails: true,
-  },
-  {
-    name: "stops safely when the release tag lookup fails",
-    version: "v0.6.0",
-    existing: "",
-    failure: "release",
-    want: "",
-    fails: true,
-  },
-  {
-    name: "reports failure when updating the remote major tag fails",
-    version: "v0.6.0",
-    existing: "true",
-    failure: "update",
-    want: "api --method PATCH repos/cloudvoyant/premise/git/refs/tags/v0",
-    fails: true,
-  },
-] as const;
 
 // Tests ----------------------------------------------------------------------
 
@@ -152,6 +109,7 @@ describe("premise release", { tags: ["e2e", "cli", "release"] }, () => {
       expect(failed.code).not.toBe(0);
       expect(failed.combined).toContain("run GoReleaser");
       expect(remoteTag).toBe(head);
+      expect((await h.git(["tag", "-l", "v0"], { cwd: remote })).stdout.trim()).toBe("");
       expect(packages.combined).toContain(
         "skip: workspace package managers do not publish language packages",
       );
@@ -288,47 +246,217 @@ describe("premise release", { tags: ["e2e", "cli", "release"] }, () => {
   });
 
   describe(
-    "Given a repository with GitHub Action major tags",
+    "Given a new repository with floating major tags [maintainer]",
     { tags: ["github", "replay"] },
     () => {
-      beforeEach(async () => {
+      it("when you publish v0.1.0, then @v0 points to v0.1.0", async () => {
+        // Arrange
         const h = harness();
-        await copyScaffold(join(TESTDATA_ROOT, "action-publication"), h.workspace);
-        await chmod(join(h.workspace, "gh"), 0o755);
+        const { remote, shimEnv } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          commitMessage: "feat: first release",
+        });
+
+        // Act
+        await h.pm(["release", "publish", "--channel", "stable", "--expected-version", "v0.1.0"], {
+          env: shimEnv,
+        });
+
+        // Assert
+        const head = (await h.git(["rev-parse", "HEAD"])).stdout.trim();
+        expect(
+          (await h.git(["rev-parse", "refs/tags/v0.1.0"], { cwd: remote })).stdout.trim(),
+        ).toBe(head);
+        expect((await h.git(["rev-parse", "refs/tags/v0"], { cwd: remote })).stdout.trim()).toBe(
+          head,
+        );
+        await h.writeManifest();
       });
 
-      for (const s of ACTION_TAG_SCENARIOS) {
-        it(`It ${s.name}`, async () => {
-          // Arrange
-          const h = harness();
-          const callsFile = join(h.workspace, "calls");
-
-          // Act
-          const result = await h.run("mise", ["run", "publish:update-action-tags"], {
-            cwd: REPO_ROOT,
-            expectSuccess: !s.fails,
-            env: {
-              PATH: `${h.workspace}:${process.env.PATH ?? ""}`,
-              RELEASE_VERSION: s.version,
-              PREMISE_TEST_GH_CALLS: callsFile,
-              PREMISE_TEST_MAJOR_EXISTS: s.existing,
-              PREMISE_TEST_GH_FAILURE: s.failure,
-            },
-          });
-
-          // Assert
-          if (s.fails) expect(result.code).not.toBe(0);
-          else expect(result.code).toBe(0);
-          if (s.version.includes("-rc.")) {
-            expect(await pathExists(callsFile)).toBe(false);
-          } else if (s.want) {
-            expect(await readFile(callsFile, "utf8")).toContain(s.want);
-          } else {
-            expect(await readFile(callsFile, "utf8")).not.toContain("--method");
-          }
-          await h.writeManifest();
+      it("when publication fails, then @v0 is not created", async () => {
+        // Arrange
+        const h = harness();
+        const { remote, shimEnv } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          commitMessage: "feat: first release",
         });
-      }
+
+        // Act
+        const failed = await h.pmFail(
+          ["release", "publish", "--channel", "stable", "--expected-version", "v0.1.0"],
+          { env: { ...shimEnv, FAIL_PUBLICATION: "true" } },
+        );
+
+        // Assert
+        expect(failed.code).not.toBe(0);
+        expect((await h.git(["tag", "-l", "v0"], { cwd: remote })).stdout.trim()).toBe("");
+        await h.writeManifest();
+      });
+    },
+  );
+
+  describe(
+    "Given a v0.1.0 repository with floating major tags [maintainer]",
+    { tags: ["github", "replay"] },
+    () => {
+      it("when you publish a patch (v0.1.1), then @v0 moves to v0.1.1", async () => {
+        // Arrange
+        const h = harness();
+        const { remote, shimEnv } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          initialTag: "v0.1.0",
+          initialFloatingTag: "v0",
+          commitMessage: "fix: patch fix",
+        });
+
+        // Act
+        await h.pm(["release", "publish", "--channel", "stable", "--expected-version", "v0.1.1"], {
+          env: shimEnv,
+        });
+
+        // Assert
+        const head = (await h.git(["rev-parse", "HEAD"])).stdout.trim();
+        expect((await h.git(["rev-parse", "refs/tags/v0"], { cwd: remote })).stdout.trim()).toBe(
+          head,
+        );
+        await h.writeManifest();
+      });
+
+      it("when you publish a minor (v0.2.0), then @v0 moves to v0.2.0", async () => {
+        // Arrange
+        const h = harness();
+        const { remote, shimEnv } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          initialTag: "v0.1.0",
+          initialFloatingTag: "v0",
+          commitMessage: "feat: minor feature",
+        });
+
+        // Act
+        await h.pm(["release", "publish", "--channel", "stable", "--expected-version", "v0.2.0"], {
+          env: shimEnv,
+        });
+
+        // Assert
+        const head = (await h.git(["rev-parse", "HEAD"])).stdout.trim();
+        expect((await h.git(["rev-parse", "refs/tags/v0"], { cwd: remote })).stdout.trim()).toBe(
+          head,
+        );
+        await h.writeManifest();
+      });
+
+      it("when you publish a major (v1.0.0), then @v1 points to v1.0.0 and @v0 stays on v0.1.0", async () => {
+        // Arrange
+        const h = harness();
+        const { remote, shimEnv, initialHash } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          initialTag: "v0.1.0",
+          initialFloatingTag: "v0",
+          commitMessage: "feat!: breaking v1 release",
+        });
+
+        // Act
+        await h.pm(["release", "publish", "--channel", "stable", "--expected-version", "v1.0.0"], {
+          env: shimEnv,
+        });
+
+        // Assert
+        const head = (await h.git(["rev-parse", "HEAD"])).stdout.trim();
+        expect((await h.git(["rev-parse", "refs/tags/v1"], { cwd: remote })).stdout.trim()).toBe(
+          head,
+        );
+        expect((await h.git(["rev-parse", "refs/tags/v0"], { cwd: remote })).stdout.trim()).toBe(
+          initialHash,
+        );
+        await h.writeManifest();
+      });
+
+      it("when you publish an RC, then @v0 stays on v0.1.0", async () => {
+        // Arrange
+        const h = harness();
+        const { remote, shimEnv, initialHash } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          initialTag: "v0.1.0",
+          initialFloatingTag: "v0",
+          commitMessage: "feat: candidate [publish-rc]",
+        });
+
+        // Act
+        await h.pm(["release", "publish", "--channel", "rc", "--expected-version", "v0.2.0-rc.1"], {
+          env: shimEnv,
+        });
+
+        // Assert
+        expect((await h.git(["rev-parse", "refs/tags/v0"], { cwd: remote })).stdout.trim()).toBe(
+          initialHash,
+        );
+        await h.writeManifest();
+      });
+
+      it("when publication fails, then @v0 stays on v0.1.0", async () => {
+        // Arrange
+        const h = harness();
+        const { remote, shimEnv, initialHash } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    floating_major_tags: true\n",
+          initialTag: "v0.1.0",
+          initialFloatingTag: "v0",
+          commitMessage: "feat: failing minor",
+        });
+
+        // Act
+        const failed = await h.pmFail(
+          ["release", "publish", "--channel", "stable", "--expected-version", "v0.2.0"],
+          { env: { ...shimEnv, FAIL_PUBLICATION: "true" } },
+        );
+
+        // Assert
+        expect(failed.code).not.toBe(0);
+        expect((await h.git(["rev-parse", "refs/tags/v0"], { cwd: remote })).stdout.trim()).toBe(
+          initialHash,
+        );
+        await h.writeManifest();
+      });
+    },
+  );
+
+  describe(
+    "Given a v0.1.0 repository with keep_v0 [maintainer]",
+    { tags: ["github", "replay"] },
+    () => {
+      it("when you commit a breaking change, then next release stays on v0", async () => {
+        // Arrange
+        const h = harness();
+        const { shimEnv } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    keep_v0: true\n",
+          initialTag: "v0.1.0",
+          commitMessage: "feat!: breaking pre-1.0 change",
+        });
+
+        // Act
+        const plan = await h.pm(["release", "--dry-run"], { env: shimEnv });
+
+        // Assert
+        expect(plan.stdout).toContain("version=0.2.0\nshould_publish=true");
+        await h.writeManifest();
+      });
+
+      it("when you bump major manually, then Premise refuses with keep_v0 guidance", async () => {
+        // Arrange
+        const h = harness();
+        const { shimEnv } = await setupReleaseWorkspace(h, {
+          releaseBlock: "  release:\n    keep_v0: true\n",
+          initialTag: "v0.1.0",
+          commitMessage: "feat: next change",
+        });
+
+        // Act
+        const failed = await h.pmFail(["version", "bump", "major"], { env: shimEnv });
+
+        // Assert
+        expect(failed.code).not.toBe(0);
+        expect(failed.combined).toContain("workspace.release.keep_v0");
+        await h.writeManifest();
+      });
     },
   );
 
@@ -629,6 +757,55 @@ describe("premise release", { tags: ["e2e", "cli", "release"] }, () => {
 });
 
 // Private helpers ------------------------------------------------------------
+
+async function setupReleaseWorkspace(
+  h: PremiseHarness,
+  options: {
+    releaseBlock: string;
+    initialTag?: string;
+    initialFloatingTag?: string;
+    commitMessage: string;
+  },
+) {
+  await copyScaffold(SOURCE_ONLY_FIXTURE, h.workspace);
+  const manifest = await h.readFile("premise.yaml");
+  await h.writeFile("premise.yaml", `${manifest.trimEnd()}\n${options.releaseBlock}`);
+
+  const remote = join(h.outputDir, "origin.git");
+  await h.git(["init", "--bare", "-q", remote], { cwd: h.outputDir });
+
+  let initialHash = "";
+  if (options.initialTag) {
+    await h.initGit("feat: initial release", options.initialTag);
+    initialHash = (await h.git(["rev-parse", "HEAD"])).stdout.trim();
+    if (options.initialFloatingTag) {
+      await h.git(["tag", options.initialFloatingTag]);
+    }
+    await h.git(["remote", "add", "origin", remote]);
+    await h.git(["push", "-q", "origin", "HEAD", "--tags"]);
+    await h.writeFile("libs/lua-plugin/lua/init.lua", `-- ${options.commitMessage}\nreturn {}\n`);
+    await h.git(["add", "libs/lua-plugin/lua/init.lua"]);
+    await h.git(["commit", "-qm", options.commitMessage]);
+    await h.git(["push", "-q", "origin", "HEAD"]);
+  } else {
+    await h.initGit(options.commitMessage);
+    await h.git(["remote", "add", "origin", remote]);
+    await h.git(["push", "-q", "origin", "HEAD"]);
+  }
+
+  const shimBin = await installSourceReleaseShims(h);
+  const captureFile = join(h.outputDir, "release-capture.log");
+  const shimEnv: Record<string, string> = {
+    PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+    GITHUB_TOKEN: "test-token",
+    GH_TOKEN: "test-alias",
+    NODE_AUTH_TOKEN: "registry-secret",
+    CRATES_TOKEN: "registry-secret",
+    RELEASE_CAPTURE: captureFile,
+    EXPECTED_RELEASE_ROOT: await realpath(h.workspace),
+  };
+  return { remote, shimEnv, initialHash };
+}
 
 async function runActionStep(
   h: PremiseHarness,

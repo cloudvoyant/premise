@@ -324,3 +324,46 @@ func TestPackagePublicFlag(t *testing.T) {
 		})
 	})
 }
+
+func TestWorkspaceReleaseSettings(t *testing.T) {
+	t.Run("when you save and reload release options", func(t *testing.T) {
+		root := t.TempDir()
+		manifest := NewManifest("workspace")
+		manifest.Workspace.Release = &Release{
+			FloatingMajorTags: true,
+			KeepV0:            true,
+		}
+		path := filepath.Join(root, ManifestFilename)
+
+		if err := SaveManifest(path, manifest); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadManifest(path)
+
+		t.Run("it preserves both release options", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if !loaded.FloatingMajorTags() || !loaded.KeepV0() {
+				t.Fatalf("loaded release options = floating:%t keep_v0:%t, want true/true", loaded.FloatingMajorTags(), loaded.KeepV0())
+			}
+		})
+	})
+
+	t.Run("when you add an unknown release option", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, ManifestFilename)
+		content := "workspace:\n  name: workspace\n  schema-version: \"0.2\"\n  providers:\n    ci: github\n    tools: mise\n    tasks: mise\n    infra: pulumi\n    versioning: svu\n  projects: []\n  release:\n    unknown_flag: true\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := LoadManifest(path)
+
+		t.Run("it rejects the manifest", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "unknown_flag") {
+				t.Fatalf("unknown release option accepted: %v", err)
+			}
+		})
+	})
+}

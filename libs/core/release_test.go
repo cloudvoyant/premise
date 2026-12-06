@@ -12,6 +12,7 @@ import (
 	"time"
 
 	git "github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
@@ -811,4 +812,228 @@ func TestPublishReleasePackagesSkipsArchiveOnlyBackend(t *testing.T) {
 	if plan.Version != "v1.2.4-rc.42" || !strings.Contains(output.String(), "skip:") {
 		t.Fatalf("archive-only package phase = %#v, %q", plan, output.String())
 	}
+}
+
+func TestFloatingMajorTagEdgeCases(t *testing.T) {
+	t.Run("when you republish an older v1 release while a newer v1 release exists", func(t *testing.T) {
+		root, remote, repo, head := initFloatingTagRepo(t, true)
+		author := &object.Signature{
+			Name:  "Test",
+			Email: "test@example.com",
+			When:  time.Now(),
+		}
+		if _, err := repo.CreateTag("v1.2.0", head, nil); err != nil {
+			t.Fatal(err)
+		}
+		worktree, err := repo.Worktree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("newer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := worktree.Add("README.md"); err != nil {
+			t.Fatal(err)
+		}
+		newerHash, err := worktree.Commit("feat: v1.3.0", &git.CommitOptions{Author: author})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.CreateTag("v1.3.0", newerHash, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.CreateTag("v1", newerHash, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := remote.CreateTag("v1", newerHash, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GITHUB_TOKEN", "test-token")
+		var output bytes.Buffer
+
+		err = updateAndPushFloatingMajorTag(t.Context(), root, "v1.2.0", releaseAuthentication(), &output)
+
+		t.Run("it keeps @v1 on the newer v1.3.0 commit", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("updateAndPushFloatingMajorTag() error = %v", err)
+			}
+			ref, refErr := remote.Tag("v1")
+			if refErr != nil {
+				t.Fatalf("remote v1 tag missing: %v", refErr)
+			}
+			if ref.Hash() != newerHash {
+				t.Fatalf("remote v1 = %s, want %s", ref.Hash(), newerHash)
+			}
+			if !strings.Contains(output.String(), "newer stable tag v1.3.0 exists") {
+				t.Fatalf("stdout = %q, want skip explanation", output.String())
+			}
+		})
+	})
+
+	t.Run("when pushing @v0 fails", func(t *testing.T) {
+		root, _, repo, firstHash := initFloatingTagRepo(t, true)
+		author := &object.Signature{
+			Name:  "Test",
+			Email: "test@example.com",
+			When:  time.Now(),
+		}
+		if _, err := repo.CreateTag("v0.1.0", firstHash, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.CreateTag("v0", firstHash, nil); err != nil {
+			t.Fatal(err)
+		}
+		worktree, err := repo.Worktree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("second\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := worktree.Add("README.md"); err != nil {
+			t.Fatal(err)
+		}
+		secondHash, err := worktree.Commit("feat: v0.2.0", &git.CommitOptions{Author: author})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.CreateTag("v0.2.0", secondHash, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.DeleteRemote("origin"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{
+			Name: "origin",
+			URLs: []string{filepath.Join(t.TempDir(), "missing-origin.git")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GITHUB_TOKEN", "test-token")
+
+		err = updateAndPushFloatingMajorTag(t.Context(), root, "v0.2.0", releaseAuthentication(), io.Discard)
+
+		t.Run("it restores local @v0 and reports an error", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "push floating major tag v0") {
+				t.Fatalf("error = %v, want push floating major tag v0 error", err)
+			}
+			ref, refErr := repo.Tag("v0")
+			if refErr != nil {
+				t.Fatalf("local v0 missing after rollback: %v", refErr)
+			}
+			if ref.Hash() != firstHash {
+				t.Fatalf("local v0 = %s, want restored %s", ref.Hash(), firstHash)
+			}
+		})
+	})
+
+	t.Run("when you publish via full or GitHub-only release flows", func(t *testing.T) {
+		for _, flow := range []struct {
+			name string
+			run  func(context.Context, string) error
+		}{
+			{
+				name: "PublishStableRelease",
+				run: func(ctx context.Context, root string) error {
+					_, err := PublishStableRelease(ctx, root, io.Discard, io.Discard)
+					return err
+				},
+			},
+			{
+				name: "PublishGitHubRelease",
+				run: func(ctx context.Context, root string) error {
+					_, err := PublishGitHubRelease(ctx, root, io.Discard, io.Discard)
+					return err
+				},
+			},
+		} {
+			t.Run("when "+flow.name+" succeeds", func(t *testing.T) {
+				root, remote, repo, head := initFloatingTagRepo(t, true)
+				if _, err := repo.CreateTag("v0.1.0", head, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := remote.CreateTag("v0.1.0", head, nil); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("GITHUB_TOKEN", "test-token")
+				originalGoReleaser := executeGoReleaser
+				t.Cleanup(func() { executeGoReleaser = originalGoReleaser })
+				executeGoReleaser = func(_ context.Context, _ string, _ []PackageManagerBackend, _ bool, _, _ io.Writer) error {
+					return nil
+				}
+
+				err := flow.run(t.Context(), root)
+
+				t.Run("it advances @v0 on origin", func(t *testing.T) {
+					if err != nil {
+						t.Fatalf("%s() error = %v", flow.name, err)
+					}
+					ref, refErr := remote.Tag("v0")
+					if refErr != nil {
+						t.Fatalf("remote v0 missing: %v", refErr)
+					}
+					if ref.Hash() != head {
+						t.Fatalf("remote v0 = %s, want %s", ref.Hash(), head)
+					}
+				})
+			})
+		}
+	})
+}
+
+func initFloatingTagRepo(t *testing.T, floating bool) (string, *git.Repository, *git.Repository, plumbing.Hash) {
+	t.Helper()
+	root := t.TempDir()
+	remoteDir := filepath.Join(t.TempDir(), "origin.git")
+	remote, err := git.PlainInit(remoteDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := git.PlainInit(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{
+		Name: "origin",
+		URLs: []string{remoteDir},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := NewManifest("floating-tags")
+	if floating {
+		manifest.Workspace.Release = &Release{
+			FloatingMajorTags: true,
+		}
+	}
+	if err := SaveManifest(filepath.Join(root, ManifestFilename), manifest); err != nil {
+		t.Fatal(err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worktree.Add(ManifestFilename); err != nil {
+		t.Fatal(err)
+	}
+	head, err := worktree.Commit("feat: initial release", &git.CommitOptions{
+		Author: &object.Signature{
+			Name:  "Test",
+			Email: "test@example.com",
+			When:  time.Now(),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headRef, err := repo.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Push(&git.PushOptions{
+		RemoteName: "origin",
+		RefSpecs:   []gitconfig.RefSpec{gitconfig.RefSpec(headRef.Name().String() + ":refs/heads/main")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return root, remote, repo, head
 }
