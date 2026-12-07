@@ -161,3 +161,15 @@ go vet ./...
 gocyclo -over 30 -ignore '_test\.go$' libs/core/backends libs/core/merge.go libs/core/misex.go libs/core/generate.go
 shellcheck install.sh
 '''
+
+[tasks.docs]
+description = "Start the local Diffbook documentation dev server"
+run = "npx --yes diffbook@latest dev"
+
+[tasks."docs:preview"]
+description = "Preview the production Diffbook documentation build locally"
+run = "npx --yes diffbook@latest preview"
+
+[tasks."docs:export"]
+description = "Export the static Diffbook documentation site for GitHub Pages"
+run = "npx --yes diffbook@latest export --base /premise/"

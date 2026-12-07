@@ -1,3 +1,8 @@
+---
+title: Template
+order: 6
+---
+
 # Template Module
 
 ## Purpose

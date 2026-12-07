@@ -1,3 +1,8 @@
+---
+title: Project
+order: 3
+---
+
 # Project Module
 
 ## Purpose

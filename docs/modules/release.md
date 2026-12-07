@@ -1,3 +1,8 @@
+---
+title: Release
+order: 12
+---
+
 # Release Module
 
 ## Purpose

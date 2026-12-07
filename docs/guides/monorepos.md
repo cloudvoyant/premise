@@ -1,3 +1,8 @@
+---
+title: Managing Premise Monorepos
+order: 2
+---
+
 # Managing Premise monorepos
 
 A workspace records applications under `apps/` and libraries under `libs/` in `premise.yaml`. Each project owns its `mise.toml`. Root Mise configuration supplies shared tools and workspace tasks.
@@ -20,7 +25,7 @@ mise run --jobs 1 '//...:build'
 mise run --jobs 1 '//...:test'
 ```
 
-Use a project selector for one project and Mise selectors for workspace fan-out. Root files shared by template registries follow the [generation merge rules](../generation.md).
+Use a project selector for one project and Mise selectors for workspace fan-out. Root files shared by template registries follow the [generation merge rules](../architecture/generation.md).
 
 ## Check and release changes
 

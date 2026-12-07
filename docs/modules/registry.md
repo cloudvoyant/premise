@@ -1,3 +1,8 @@
+---
+title: Registry
+order: 4
+---
+
 # Registry Module
 
 ## Purpose

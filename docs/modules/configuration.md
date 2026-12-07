@@ -1,3 +1,8 @@
+---
+title: Configuration
+order: 1
+---
+
 # Configuration Module
 
 ## Purpose

@@ -1,3 +1,8 @@
+---
+title: Architecture
+order: 5
+---
+
 # Architecture
 
 ## Overview
@@ -57,7 +62,7 @@ flowchart LR
     Program[Client Pulumi program] --> Remote[Deployed resource secret bindings]
 ```
 
-Local env files combine JSON secret documents with queried infrastructure values. Deployment credentials use OAuth, workload identity, or protected CI credentials. Provider configuration belongs in Mise or the environment, keeping shared workflows cloud agnostic. See [secret management](guides/secrets-and-config.md) and [provider authentication](providers/README.md).
+Local env files combine JSON secret documents with queried infrastructure values. Deployment credentials use OAuth, workload identity, or protected CI credentials. Provider configuration belongs in Mise or the environment, keeping shared workflows cloud agnostic. See [secret management](../guides/secrets-and-config.md) and [provider authentication](../providers/index.md).
 
 ## Overall Module Dependency Tree
 
@@ -333,29 +338,29 @@ Generation relies on the expected monorepo structure when it selects a destinati
 
 Infrastructure setup and saved-state queries live in `libs/core/infra.go`. Application deployment and native rollback live in `libs/core/deploy.go`; optional migration groups live in `libs/core/migrations.go`. Provider interfaces and authentication implementations live in `libs/core/providers`. External-tool wrappers for Pulumi, fnox, and Git live in `libs/core/extensions`.
 
-`pm infra setup --pulumi-lang go` adds a client program and the missing manual deployment workflow to an existing workspace. `pm infra query` reads saved state for project tasks. `pm secrets pull` selects project tasks that use native fnox profiles and write their own env files. The [infrastructure module](modules/infrastructure.md) documents configuration and Go/TypeScript examples.
+`pm infra setup --pulumi-lang go` adds a client program and the missing manual deployment workflow to an existing workspace. `pm infra query` reads saved state for project tasks. `pm secrets pull` selects project tasks that use native fnox profiles and write their own env files. The [infrastructure module](../modules/infrastructure.md) documents configuration and Go/TypeScript examples.
 
-The [Module Documentation](modules/README.md) index links one design document per major module, including API usage and implementation details. The detailed create-only generation and template-root merge design is documented in [Generation Architecture](generation.md). The focused merge policy remains in [ADR 0003](../adr/0003-template-root-merging.md).
+The [Module Documentation](../modules/index.md) index links one design document per major module, including API usage and implementation details. The detailed create-only generation and template-root merge design is documented in [Generation Architecture](generation.md). The focused merge policy remains in [ADR 0003](../../adr/0003-template-root-merging.md).
 
 ## References
 
-- [User Guide](guides/README.md)
-- [Module Documentation](modules/README.md)
-- [Configuration Module](modules/configuration.md)
-- [Development Environment Module](modules/development-environment.md)
-- [Project Module](modules/project.md)
-- [Registry Module](modules/registry.md)
-- [Questionnaire Module](modules/questionnaire.md)
-- [Template Module](modules/template.md)
-- [Generate Module](modules/generate.md)
-- [Merge Module](modules/merge.md)
-- [Task Module](modules/task.md)
-- [Package Manager Module](modules/package-manager.md)
-- [Version Module](modules/version.md)
-- [Release Module](modules/release.md)
-- [CI Module](modules/ci.md)
+- [User Guide](../guides/index.md)
+- [Module Documentation](../modules/index.md)
+- [Configuration Module](../modules/configuration.md)
+- [Development Environment Module](../modules/development-environment.md)
+- [Project Module](../modules/project.md)
+- [Registry Module](../modules/registry.md)
+- [Questionnaire Module](../modules/questionnaire.md)
+- [Template Module](../modules/template.md)
+- [Generate Module](../modules/generate.md)
+- [Merge Module](../modules/merge.md)
+- [Task Module](../modules/task.md)
+- [Package Manager Module](../modules/package-manager.md)
+- [Version Module](../modules/version.md)
+- [Release Module](../modules/release.md)
+- [CI Module](../modules/ci.md)
 - [Generation Architecture](generation.md)
 - [Infrastructure](infrastructure.md)
-- [ADR 0003: Focused template-root merge policies](../adr/0003-template-root-merging.md)
+- [ADR 0003: Focused template-root merge policies](../../adr/0003-template-root-merging.md)
 - [Mise configuration](https://mise.jdx.dev/configuration.html)
 - [GitHub Actions](https://docs.github.com/en/actions)

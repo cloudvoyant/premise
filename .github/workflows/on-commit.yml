@@ -254,3 +254,17 @@ jobs:
         run: pm migrate --env "$PM_ENV" --branch "$PM_BRANCH"
       - name: Deploy applications and check health
         run: pm deploy --env "$PM_ENV" --branch "$PM_BRANCH"
+
+  verify-docs:
+    name: Verify Docs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify Diffbook static export
+        uses: difflab-io/diffbook@v0
+        with:
+          upload-artifact: "false"
+          deploy: "false"
