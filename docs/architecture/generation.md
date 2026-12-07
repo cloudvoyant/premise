@@ -1,3 +1,8 @@
+---
+title: Generation Architecture
+order: 1
+---
+
 # Generation Architecture
 
 ## Overview
@@ -82,9 +87,9 @@ After validation, Premise writes the planned root files and renames the staged p
 
 ## References
 
-- [Overall Premise Architecture](architecture.md)
-- [User Guide](guides/README.md)
-- [ADR 0003: Focused template-root merge policies](../adr/0003-template-root-merging.md)
+- [Overall Premise Architecture](index.md)
+- [User Guide](../guides/index.md)
+- [ADR 0003: Focused template-root merge policies](../../adr/0003-template-root-merging.md)
 - [Mise configuration](https://mise.jdx.dev/configuration.html)
 - [Git attributes](https://git-scm.com/docs/gitattributes)
 - [Git ignore](https://git-scm.com/docs/gitignore)

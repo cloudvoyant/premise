@@ -1,3 +1,8 @@
+---
+title: Azure
+order: 2
+---
+
 # Azure
 
 ## Tools

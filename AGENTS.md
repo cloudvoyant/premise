@@ -8,7 +8,7 @@
 - Get explicit user approval before changing this lifecycle. See [CI](docs/guides/ci.md) and [migrations](docs/guides/migrations.md).
 - Run live infra validation separately on demand. Do not add it to CI.
 - Authenticate through `pm infra auth --ci` and provider adapters. Do not use cloud-provider Actions for auth or tool setup. Install tools through Mise.
-- Unsupported providers use the root `ci:auth` task after native auth. Pulumi reuses provider credentials or protected CI secrets. See [providers](docs/providers/README.md).
+- Unsupported providers use the root `ci:auth` task after native auth. Pulumi reuses provider credentials or protected CI secrets. See [providers](docs/providers/index.md).
 - Use released action tags. A compatible RC is allowed for a tandem PR. Keep generated workflows consistent with repository workflows.
 
 # Organization
@@ -21,7 +21,7 @@
 - Define application tasks in `mise.toml`. Do not add standalone task dispatcher scripts.
 - [Proposed] Keep `templates/premise-app` and `templates/premise-lib` registered under `template_registry` in `premise.yaml` so `cloudvoyant/premise` continues to serve its language-agnostic official templates alongside the monorepo workspace.
 - Keep reusable test files in fixtures. Process doubles may replace tools for module failure tests.
-- See [module docs](docs/modules/README.md) and the [E2E guide](e2e/README.md).
+- See [module docs](docs/modules/index.md) and the [E2E guide](e2e/README.md).
 
 # Style
 

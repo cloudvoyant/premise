@@ -13,3 +13,5 @@ CHANGELOG.md
 e2e/outputs/
 e2e/node_modules/
 e2e/bun.lock
+dist-site/
+.diffbook/

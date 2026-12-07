@@ -1,3 +1,8 @@
+---
+title: Providers
+order: 7
+---
+
 # Provider setup
 
 Declare the cloud services that your infrastructure uses. Pulumi still owns resources and provider configuration.

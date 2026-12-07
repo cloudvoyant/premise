@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <!-- Per-hexagon diagonal gradient anchored on helical-ui primary -->
+    <linearGradient id="prem-hex-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="oklch(0.76 0.24 265)" />
+      <stop offset="50%" stop-color="oklch(0.68 0.27 270)" />
+      <stop offset="100%" stop-color="oklch(0.56 0.27 275)" />
+    </linearGradient>
+    <!-- Pointy-top hexagon (R = 3.2) centered at origin -->
+    <polygon
+      id="prem-hex"
+      points="0,-3.2 2.77,-1.6 2.77,1.6 0,3.2 -2.77,1.6 -2.77,-1.6"
+      fill="url(#prem-hex-grad)"
+    />
+  </defs>
+
+  <!-- Standalone 6-hexagon pyramid (1-2-3) -->
+  <use href="#prem-hex" x="12" y="6.2" />
+  <use href="#prem-hex" x="8.65" y="12" />
+  <use href="#prem-hex" x="15.35" y="12" />
+  <use href="#prem-hex" x="5.3" y="17.8" />
+  <use href="#prem-hex" x="12" y="17.8" />
+  <use href="#prem-hex" x="18.7" y="17.8" />
+</svg>
