@@ -1,3 +1,8 @@
+---
+title: Infrastructure and Previews
+order: 4
+---
+
 # Creating a project with infrastructure
 
 ## Add infrastructure

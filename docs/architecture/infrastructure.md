@@ -1,3 +1,8 @@
+---
+title: Repository Infrastructure
+order: 2
+---
+
 # Infrastructure
 
 ## Overview
@@ -28,7 +33,7 @@ The action restores the standard Go, Cargo, and Bun caches and project `target` 
 
 ### CI/CD Secrets
 
-Deployment tools belong in Mise. The CI runner supplies standard provider credentials through OAuth/workload identity or protected CI secrets. Premise does not assume a default cloud or require a service-account key. See [Provider setup](providers/README.md) for authentication, tool installation, provider-specific variables, and the current state-protection limit.
+Deployment tools belong in Mise. The CI runner supplies standard provider credentials through OAuth/workload identity or protected CI secrets. Premise does not assume a default cloud or require a service-account key. See [Provider setup](../providers/index.md) for authentication, tool installation, provider-specific variables, and the current state-protection limit.
 
 ### Cross-Platform Support
 
@@ -51,4 +56,4 @@ Key compatibility measures:
 
 Use the environment stack commands for infrastructure and the separate deployment steps for setup, migration, infra updates and application rollback. Project Mise tasks use fnox to generate local and E2E env files. Pulumi configures deployed application secret bindings. Deployment administration credentials use provider-supported OAuth or CI secrets.
 
-See [infrastructure deployment](modules/infrastructure.md) and [secret management](guides/secrets-and-config.md) for configuration, commands and recovery.
+See [infrastructure deployment](../modules/infrastructure.md) and [secret management](../guides/secrets-and-config.md) for configuration, commands and recovery.

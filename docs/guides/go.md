@@ -1,3 +1,8 @@
+---
+title: Using Premise with Go
+order: 3
+---
+
 # Using Premise with Go
 
 ## Generate a project

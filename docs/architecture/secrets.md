@@ -1,3 +1,8 @@
+---
+title: Secrets Architecture
+order: 3
+---
+
 # Local env files architecture
 
 ## Overview

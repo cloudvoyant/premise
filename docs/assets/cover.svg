@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" fill="none">
+  <defs>
+    <linearGradient id="cov-bg" x1="0" y1="0" x2="400" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141B34"/>
+      <stop offset="55%" stop-color="#0D1226"/>
+      <stop offset="100%" stop-color="#090D1C"/>
+    </linearGradient>
+    <radialGradient id="cov-glow" cx="50%" cy="36%" r="50%">
+      <stop offset="0%" stop-color="oklch(0.68 0.27 270)" stop-opacity="0.32"/>
+      <stop offset="60%" stop-color="oklch(0.68 0.27 270)" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#090D1C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cov-spine" x1="0" y1="0" x2="0" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="oklch(0.74 0.24 270)"/>
+      <stop offset="50%" stop-color="oklch(0.68 0.27 270)"/>
+      <stop offset="100%" stop-color="oklch(0.58 0.27 270)"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Cover canvas -->
+  <rect width="400" height="600" fill="url(#cov-bg)"/>
+  <rect width="400" height="600" fill="url(#cov-glow)"/>
+
+  <!-- Subtle architectural grid lines -->
+  <g stroke="#334155" stroke-opacity="0.22" stroke-width="1">
+    <line x1="0" y1="120" x2="400" y2="120"/>
+    <line x1="0" y1="240" x2="400" y2="240"/>
+    <line x1="0" y1="360" x2="400" y2="360"/>
+    <line x1="0" y1="480" x2="400" y2="480"/>
+    <line x1="100" y1="0" x2="100" y2="600"/>
+    <line x1="200" y1="0" x2="200" y2="600"/>
+    <line x1="300" y1="0" x2="300" y2="600"/>
+  </g>
+
+  <!-- Spine accent -->
+  <rect x="0" y="0" width="6" height="600" fill="url(#cov-spine)"/>
+  <rect x="0.5" y="0.5" width="399" height="599" stroke="#334155" stroke-opacity="0.55"/>
+
+  <!-- Centered Premise building-blocks emblem (scaled from 24x24 mark) -->
+  <g transform="translate(110, 120) scale(7.5)">
+    <rect
+      x="2.75"
+      y="2.75"
+      width="18.5"
+      height="18.5"
+      rx="3.25"
+      transform="rotate(45 12 12)"
+      fill="oklch(0.68 0.27 270)"
+    />
+    <rect x="7.4" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+    <rect x="10.8" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+    <rect x="14.2" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+    <rect x="7.4" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+    <rect x="10.8" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+    <rect x="14.2" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+    <rect x="7.4" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+    <rect x="10.8" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+    <rect x="14.2" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+  </g>
+
+  <!-- Title & subtitle -->
+  <text x="200" y="382" text-anchor="middle" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="40" font-weight="700" letter-spacing="-0.02em">Premise</text>
+  <text x="200" y="418" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15" font-weight="500" letter-spacing="0.08em">MONOREPO LIFECYCLE TOOLKIT</text>
+
+  <!-- Bottom lifecycle pills -->
+  <g transform="translate(66, 514)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#CBD5E1">
+    <rect x="0" y="0" width="76" height="24" rx="12" fill="#1E293B" stroke="#334155"/>
+    <text x="38" y="16" text-anchor="middle">scaffold</text>
+    <rect x="92" y="0" width="76" height="24" rx="12" fill="#1E293B" stroke="#334155"/>
+    <text x="130" y="16" text-anchor="middle">mise</text>
+    <rect x="184" y="0" width="84" height="24" rx="12" fill="#1E293B" stroke="oklch(0.68 0.27 270)" stroke-opacity="0.7"/>
+    <text x="226" y="16" text-anchor="middle" fill="oklch(0.78 0.18 270)">ci/cd</text>
+  </g>
+</svg>

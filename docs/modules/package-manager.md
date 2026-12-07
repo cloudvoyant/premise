@@ -1,3 +1,8 @@
+---
+title: Package Manager
+order: 10
+---
+
 # Package Manager Module
 
 ## Purpose

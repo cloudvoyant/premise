@@ -1,3 +1,8 @@
+---
+title: Providers
+order: 7
+---
+
 # Provider setup
 
 Declare the cloud services that your infrastructure uses, or let Premise infer `gcp` automatically from any `gs://` backend URL (unioned with explicit `providers`). Pulumi still owns resources and provider configuration.

@@ -1,3 +1,8 @@
+---
+title: Automated CI
+order: 7
+---
+
 # Using automated CI
 
 ## Check a change
@@ -36,7 +41,7 @@ pm ci flow on-merge --environment preview --branch feature/login --release none
 
 Each environment uses the [migration and deployment order](migrations.md). Hosted workflows run separate infrastructure, migration, and application steps. GitHub concurrency serializes an environment, and Pulumi locks its state during updates.
 
-Deployment credentials use OAuth, workload identity, or protected CI secrets. Run `pm infra auth --ci` before infrastructure work. Mise installs the tools. See [secrets and configuration](secrets-and-config.md) and [provider authentication](../providers/README.md).
+Deployment credentials use OAuth, workload identity, or protected CI secrets. Run `pm infra auth --ci` before infrastructure work. Mise installs the tools. See [secrets and configuration](secrets-and-config.md) and [provider authentication](../providers/index.md).
 
 ## Publish a release
 

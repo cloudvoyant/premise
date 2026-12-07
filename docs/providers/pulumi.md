@@ -1,3 +1,8 @@
+---
+title: Pulumi
+order: 3
+---
+
 # Pulumi state protection
 
 ## Usage

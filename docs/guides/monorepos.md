@@ -1,3 +1,8 @@
+---
+title: Managing Premise Monorepos
+order: 2
+---
+
 # Managing Premise monorepos
 
 A schema `0.3` workspace auto-discovers applications under `apps/*`, libraries under `libs/*`, and end-to-end suites under `e2e/*` whenever they contain a `mise.toml`. Optional `workspace.projects` entries in `premise.yaml` override discovered defaults or record template provenance, while `0.2` manifests with explicit `workspace.projects` remain supported. Each project owns its `mise.toml`, and root Mise configuration supplies shared tools and workspace tasks.
@@ -24,7 +29,7 @@ mise run --jobs 1 '//...:build'
 mise run --jobs 1 '//...:test'
 ```
 
-Any project can define an `e2e` task as a custom hook for its E2E stage. If not specified, `pm e2e <project> [env] [flags...]` and `pm run <project>:e2e [env] [flags...]` fall back to `e2e/<project>` and run `install -> build -> test <env> [flags...] -> clean`. Use a project selector for one project and Mise selectors for workspace fan-out. Root files shared by template registries follow the [generation merge rules](../generation.md).
+Any project can define an `e2e` task as a custom hook for its E2E stage. If not specified, `pm e2e <project> [env] [flags...]` and `pm run <project>:e2e [env] [flags...]` fall back to `e2e/<project>` and run `install -> build -> test <env> [flags...] -> clean`. Use a project selector for one project and Mise selectors for workspace fan-out. Root files shared by template registries follow the [generation merge rules](../architecture/generation.md).
 
 ## Check and release changes
 

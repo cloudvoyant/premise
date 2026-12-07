@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <!-- Rotated rounded-square badge matching Difflab's geometric family and helical-ui primary -->
+  <rect
+    x="2.75"
+    y="2.75"
+    width="18.5"
+    height="18.5"
+    rx="3.25"
+    transform="rotate(45 12 12)"
+    fill="oklch(0.68 0.27 270)"
+  />
+
+  <!-- Tailscale-inspired 3x3 rounded-square building blocks (foundation + stacked block) -->
+  <!-- Row 1 (muted grid) -->
+  <rect x="7.4" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+  <rect x="10.8" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+  <rect x="14.2" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+
+  <!-- Row 2 (stacked center block) -->
+  <rect x="7.4" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+  <rect x="10.8" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+  <rect x="14.2" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
+
+  <!-- Row 3 (solid foundation blocks) -->
+  <rect x="7.4" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+  <rect x="10.8" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+  <rect x="14.2" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+</svg>

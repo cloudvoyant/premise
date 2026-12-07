@@ -1,3 +1,8 @@
+---
+title: Version
+order: 11
+---
+
 # Version Module
 
 ## Purpose

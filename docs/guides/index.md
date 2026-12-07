@@ -1,3 +1,8 @@
+---
+title: User Guides
+order: 4
+---
+
 # User guides
 
 Start with the guide for your task:
@@ -10,4 +15,4 @@ Start with the guide for your task:
 - [Handling database migrations](migrations.md): define optional application tasks, query infrastructure, and handle failures.
 - [Using automated CI](ci.md): run checks, publish releases, clean up previews, and promote applications.
 
-See [module documentation](../modules/README.md) for implementation APIs and [architecture](../architecture.md) for system design.
+See [module documentation](../modules/index.md) for implementation APIs and [architecture](../architecture/index.md) for system design.

@@ -129,3 +129,7 @@ test-results/
 # Verifiable CLI E2E outputs (git-ignored, kept locally for inspection)
 e2e/outputs/
 e2e/node_modules/
+
+# Diffbook build output and cache
+dist-site/
+.diffbook/

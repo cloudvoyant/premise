@@ -1,3 +1,8 @@
+---
+title: Database Migrations
+order: 6
+---
+
 # Handling database migrations
 
 ## Deploy with migrations

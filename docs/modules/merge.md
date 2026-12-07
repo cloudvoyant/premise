@@ -1,3 +1,8 @@
+---
+title: Merge
+order: 8
+---
+
 # Merge Module
 
 ## Purpose

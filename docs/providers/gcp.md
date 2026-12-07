@@ -1,3 +1,8 @@
+---
+title: Google Cloud Platform
+order: 1
+---
+
 # Google Cloud
 
 ## Tools

@@ -1,3 +1,8 @@
+---
+title: Infrastructure
+order: 14
+---
+
 # Infrastructure module
 
 Premise runs client-owned Pulumi code and application tasks in a defined order. A program is the code that declares resources. A stack is one instance of that program. A backend stores stack state. Clients supply an existing remote backend.

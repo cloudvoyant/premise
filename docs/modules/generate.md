@@ -1,3 +1,8 @@
+---
+title: Generate
+order: 7
+---
+
 # Generate Module
 
 ## Purpose

@@ -1,3 +1,8 @@
+---
+title: Task
+order: 9
+---
+
 # Task Module
 
 ## Purpose

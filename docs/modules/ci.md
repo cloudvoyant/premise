@@ -1,3 +1,8 @@
+---
+title: CI
+order: 13
+---
+
 # CI Module
 
 ## Purpose

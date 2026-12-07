@@ -1,3 +1,8 @@
+---
+title: Module Reference
+order: 6
+---
+
 # Module Documentation
 
 Each document describes one major Premise module. Its **Design** section defines the module API and demonstrates usage. Its **Implementation Details** section explains internal flow, dependencies, invariants, and ownership boundaries.
@@ -17,4 +22,4 @@ Each document describes one major Premise module. Its **Design** section defines
 - [CI](ci.md)
 - [Infrastructure](infrastructure.md)
 
-The repository-wide dependency direction is shown in [Architecture](../architecture.md).
+The repository-wide dependency direction is shown in [Architecture](../architecture/index.md).

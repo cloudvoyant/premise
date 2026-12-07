@@ -1,0 +1,16 @@
+title: Premise
+description: Opinionated monorepo lifecycle toolkit built on mise — scaffolding, task contracts, infrastructure, and automated CI
+logo: docs/assets/logo.svg
+favicon: docs/assets/logo.svg
+docs: docs
+mode: book
+theme: helical-ui
+repo: https://github.com/cloudvoyant/premise
+home:
+  tagline: Git-native monorepo scaffolding, mise task contracts, Pulumi infrastructure, and automated CI
+  cover: docs/assets/cover.svg
+  actions:
+    - text: Introduction
+      link: /introduction
+    - text: Getting started
+      link: /getting-started
