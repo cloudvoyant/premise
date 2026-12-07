@@ -15,6 +15,16 @@
       <stop offset="50%" stop-color="oklch(0.68 0.27 270)"/>
       <stop offset="100%" stop-color="oklch(0.58 0.27 270)"/>
     </linearGradient>
+    <linearGradient id="prem-hex-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="oklch(0.76 0.24 265)" />
+      <stop offset="50%" stop-color="oklch(0.68 0.27 270)" />
+      <stop offset="100%" stop-color="oklch(0.56 0.27 275)" />
+    </linearGradient>
+    <polygon
+      id="prem-hex"
+      points="0,-3.2 2.77,-1.6 2.77,1.6 0,3.2 -2.77,1.6 -2.77,-1.6"
+      fill="url(#prem-hex-grad)"
+    />
   </defs>
 
   <!-- Cover canvas -->
@@ -36,26 +46,14 @@
   <rect x="0" y="0" width="6" height="600" fill="url(#cov-spine)"/>
   <rect x="0.5" y="0.5" width="399" height="599" stroke="#334155" stroke-opacity="0.55"/>
 
-  <!-- Centered Premise building-blocks emblem (scaled from 24x24 mark) -->
+  <!-- Centered Premise 6-hex pyramid emblem (scaled from 24x24 mark) -->
   <g transform="translate(110, 120) scale(7.5)">
-    <rect
-      x="2.75"
-      y="2.75"
-      width="18.5"
-      height="18.5"
-      rx="3.25"
-      transform="rotate(45 12 12)"
-      fill="oklch(0.68 0.27 270)"
-    />
-    <rect x="7.4" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
-    <rect x="10.8" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
-    <rect x="14.2" y="7.4" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
-    <rect x="7.4" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
-    <rect x="10.8" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
-    <rect x="14.2" y="10.8" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" fill-opacity="0.32" />
-    <rect x="7.4" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
-    <rect x="10.8" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
-    <rect x="14.2" y="14.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF" />
+    <use href="#prem-hex" x="12" y="6.2" />
+    <use href="#prem-hex" x="8.65" y="12" />
+    <use href="#prem-hex" x="15.35" y="12" />
+    <use href="#prem-hex" x="5.3" y="17.8" />
+    <use href="#prem-hex" x="12" y="17.8" />
+    <use href="#prem-hex" x="18.7" y="17.8" />
   </g>
 
   <!-- Title & subtitle -->
