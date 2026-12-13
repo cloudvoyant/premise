@@ -40,7 +40,7 @@ flowchart TD
     quality --> done[Flow completes]
 ```
 
-`on-commit` checks feature work. With `--environment preview`, it runs the preview environment sequence after checks and publication. `on-merge` checks trunk work. The hosted workflow deploys dev after checks and publication. With `--environment preview --branch NAME`, the local flow destroys that branch's preview. `on-deploy` runs a manually selected environment. Workflows use the has_infra plan output from premise.yaml to skip deployment jobs for workspaces without infra.
+`on-commit` checks feature work across discovered or declared `apps/*`, `libs/*`, and `e2e/*` projects (`e2e/*` projects run `test` plus any defined `build`, `format:check`, or `lint` tasks). With `--environment preview`, it runs the preview environment sequence after checks and publication. `on-merge` checks trunk work. The hosted workflow deploys dev after checks and publication. With `--environment preview --branch NAME`, the local flow destroys that branch's preview. `on-deploy` runs a manually selected environment. Workflows use the `has_infra`, `has_env_infra`, `has_shared_infra`, and `has_migrations` plan outputs — which reflect auto-detected `infra/{env,shared}/Pulumi.yaml` and discovered `migrate` hooks even when `workspace.infra` or `workspace.deployment` are omitted — to skip unneeded deployment jobs.
 
 ```mermaid
 flowchart TD
@@ -62,23 +62,15 @@ Hosted workflows call pm infra, pm migrate, and pm deploy in separate steps. The
 
 ### Libraries installed from Git
 
-A source-only library installs directly from Git and needs no compiled release files or package registry. For a Lua plugin generated with `premise-lib`, use an empty package-manager list:
+A source-only library installs directly from Git and needs no compiled release files or package registry. For a Lua plugin under `libs/lua-plugin` in schema `0.3`, omit `package_managers` (or leave it empty) and let Premise auto-discover the project:
 
 ```yaml
 workspace:
   name: lua-plugin
-  kind: monorepo
-  schema-version: "0.2"
-  package_managers: []
-  providers: {ci: github}
-  projects:
-    - name: lua-plugin
-      template: cloudvoyant/premise:premise-lib
-      version: 0.1.0
-      path: libs/lua-plugin
+  schema-version: "0.3"
 ```
 
-An omitted `package_managers` list also selects no backends. Do not add an unrelated backend or a `generic` entry. Unknown backend names remain errors.
+Explicit `0.2` manifests with `package_managers: []`, `providers`, and `projects` declarations continue to work unchanged. Do not add an unrelated backend or a `generic` entry. Unknown backend names remain errors.
 
 The existing plan, flow, release, and packages action operations support this configuration. After validation, the release operation creates or reuses the version tag and publishes a GitHub release with a changelog. GitHub provides source downloads for the tag. No `publish`, `publish:rc`, or `release:build` Mise hook is required for this publication.
 

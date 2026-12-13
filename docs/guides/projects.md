@@ -22,7 +22,7 @@ pm g :premise-tanstack-start-app
 pm install
 ```
 
-Answer the template questions to name your app. Premise records the project in `premise.yaml` and places its files under `apps/`. Library templates use `libs/`.
+Answer the template questions to name your app. Premise places application files under `apps/` and library files under `libs/`, and records template provenance in `premise.yaml` without storing questionnaire answers. In schema `0.3`, projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*` are also auto-discovered even without manual `premise.yaml` entries.
 
 Choose a registry or a specific template:
 

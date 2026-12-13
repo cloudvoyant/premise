@@ -1,6 +1,6 @@
 # Managing Premise monorepos
 
-A workspace records applications under `apps/` and libraries under `libs/` in `premise.yaml`. Each project owns its `mise.toml`. Root Mise configuration supplies shared tools and workspace tasks.
+A schema `0.3` workspace auto-discovers applications under `apps/*`, libraries under `libs/*`, and end-to-end suites under `e2e/*` whenever they contain a `mise.toml`. Optional `workspace.projects` entries in `premise.yaml` override discovered defaults or record template provenance, while `0.2` manifests with explicit `workspace.projects` remain supported. Each project owns its `mise.toml`, and root Mise configuration supplies shared tools and workspace tasks.
 
 ## Add and inspect projects
 
@@ -8,9 +8,10 @@ A workspace records applications under `apps/` and libraries under `libs/` in `p
 pm g :premise-tanstack-start-app
 pm install
 pm projects ls --flow on-commit --json
+pm projects ls --type e2e --json
 ```
 
-Templates define the app or library contract and runnable tasks. Generation creates new projects; it does not update existing projects. See [project creation](projects.md) for registry selectors and template authoring.
+Templates define the app or library contract and runnable tasks. Generation creates new projects; it does not update existing projects. End-to-end projects under `e2e/*` run in CI checks and are excluded from package publication. See [project creation](projects.md) for registry selectors and template authoring.
 
 ## Run workspace tasks
 

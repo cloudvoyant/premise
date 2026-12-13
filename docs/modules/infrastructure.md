@@ -89,30 +89,28 @@ Declare the SDK and provider versions in the language's dependency files. Each s
 
 ### Select environments and backends
 
-Add this configuration under `workspace` in `premise.yaml`:
+When `infra/env/Pulumi.yaml` or `infra/shared/Pulumi.yaml` exist on disk, Premise auto-detects them even if `workspace.infra` is omitted from `premise.yaml`. Supply a backend URL directly on `workspace.infra.backend`, per environment on `workspace.infra.environments.<env>.backend`, or via `PULUMI_BACKEND_URL`:
 
 ```yaml
-infra:
-  directory: infra/env
-  shared_directory: infra/shared
-  backend: team
-  backends:
-    team:
-      url: gs://existing-state-bucket/product
-  environments:
-    shared:
-      config: {gcp:project: my-project}
-    dev:
-      config: {gcp:project: my-project}
-    stage:
-      config: {gcp:project: my-project}
-    prod:
-      config: {gcp:project: my-project}
-    preview:
-      config: {gcp:project: my-project}
+workspace:
+  name: my-product
+  schema-version: "0.3"
+  infra:
+    backend: gs://existing-state-bucket/product
+    environments:
+      shared:
+        config: {gcp:project: my-project}
+      dev:
+        config: {gcp:project: my-project}
+      stage:
+        config: {gcp:project: my-project}
+      prod:
+        config: {gcp:project: my-project}
+      preview:
+        config: {gcp:project: my-project}
 ```
 
-`--backend NAME` selects a declared backend. The environment's backend overrides the workspace default. Without a named selection, set `PULUMI_BACKEND_URL`. Selection does not migrate existing state. An absolute `file://` backend requires `allow_local: true` and serves local tests.
+Direct backend URLs accept `gs://`, `s3://`, `azblob://`, and `file:///` (for local testing). Whenever any configured backend URL (or `PULUMI_BACKEND_URL` when infrastructure is present) uses `gs://`, Premise automatically infers `gcp` authentication and unions it with any explicit `workspace.infra.providers`. Legacy `0.2` named backends under `workspace.infra.backends.<name>` (selected by name or `--backend NAME`, where `file://` requires `allow_local: true`) and explicit `directory` / `shared_directory` overrides remain fully supported. Environment backends override the workspace default, and selection never migrates existing state.
 
 ```mermaid
 flowchart LR
@@ -175,7 +173,7 @@ Migration tasks select their inputs through saved infra queries. Pulumi configur
 
 Clients apply database infrastructure changes separately before schema migrations. Premise does not select database resource targets or provision prerequisites.
 
-`pm migrate --env ENV` runs optional application migration tasks. Independent groups run concurrently; explicit shared groups run their tasks in order. Premise waits for every worker before returning a failure. `pm infra plan` previews the stack, and `pm infra apply --yes` updates it. `pm deploy` runs application deployment and health tasks. It does not migrate or update infrastructure.
+`pm migrate --env ENV` runs optional application migration tasks. Independent groups run concurrently; explicit shared groups run their tasks in order. Premise waits for every worker before returning a failure. `pm infra plan` previews the stack, and `pm infra apply --yes` updates it. `pm deploy` runs application deployment, health, and optional post-health `e2e` tasks. It does not migrate or update infrastructure.
 
 The environment CI flow coordinates those operations:
 
@@ -190,10 +188,13 @@ flowchart TD
     Need -->|No| After[Optional migrations]
     Need -->|Yes| Deploy[Application deploy and health]
     After --> Deploy
-    Deploy --> Healthy[Deployment succeeds]
+    Deploy --> E2E[Optional post-health e2e]
+    E2E --> Healthy[Deployment succeeds]
 ```
 
 Existing environments migrate before the update. New environments apply first, then migrate. This first-apply path lets feature branches create previews from the same program without new code. If Pulumi creates the app itself, clients must account for it starting before that first migration. Applications without a `migrate` task do not run migrations.
+
+When `workspace.deployment` is omitted from `premise.yaml`, Premise automatically discovers standard `migrate`, `deploy`, `health`, `rollback`, and `e2e` Mise tasks defined on `apps/*` projects and root `mise.toml`. Explicit `workspace.deployment.applications[]` entries remain supported for custom task names, explicit migration groups, or `0.2` manifests:
 
 ```yaml
 workspace:
@@ -203,9 +204,10 @@ workspace:
         deploy: deploy
         health: health
         rollback: rollback
+        e2e: e2e
 ```
 
-The `deploy` task is optional when Pulumi deploys the application. Health and rollback tasks belong to the client. A static app can use Pulumi to create a bucket and a Mise deploy task to upload its files. A migration task receives the environment argument and can query saved infrastructure through `pm infra query`.
+The `deploy` task is optional when Pulumi deploys the application. Health, rollback, and optional post-health `e2e` tasks belong to the client. A static app can use Pulumi to create a bucket and a Mise deploy task to upload its files. A migration task receives the environment argument and can query saved infrastructure through `pm infra query`.
 
 ```sh
 pm migrate --env stage
@@ -221,13 +223,13 @@ export PM_RELEASE=COMMIT_SHA
 pm ci flow on-deploy --environment stage
 ```
 
-For a feature-push preview, run `pm ci flow on-commit --environment preview --branch FEATURE_BRANCH --release none`. Cleanup uses `pm ci flow on-merge --environment preview --branch FEATURE_BRANCH --release none`. The on-deploy workflow remains manual-only. Use `--backend NAME` to override the configured backend. Child tasks inherit `PM_INFRA_BACKEND`, so their infra queries use the same selection. The flow uses the same public module operations as the individual commands. It waits for every migration worker. Hosted CI serializes the environment, and Pulumi locks infrastructure state during updates. A failed migration or infrastructure update stops the sequence. A failed application deploy or health check calls the client rollback task. The original flow still fails after successful application rollback. Premise does not run down migrations.
+For a feature-push preview, run `pm ci flow on-commit --environment preview --branch FEATURE_BRANCH --release none`. Cleanup uses `pm ci flow on-merge --environment preview --branch FEATURE_BRANCH --release none`. The on-deploy workflow remains manual-only. Use `--backend NAME` (or a direct backend URL) to override the configured backend. Child tasks inherit `PM_INFRA_BACKEND`, so their infra queries use the same selection. The flow uses the same public module operations as the individual commands. It waits for every migration worker. Hosted CI serializes the environment, and Pulumi locks infrastructure state during updates. A failed migration or infrastructure update stops the sequence. A failed application deploy or health check calls the client rollback task. A failed post-health `e2e` task stops the flow without triggering rollback because the deployment is already live and healthy. The original flow still fails after successful application rollback. Premise does not run down migrations.
 
 ### Application rollback and infrastructure failures
 
 Terraform and Pulumi do not automatically undo a failed infrastructure update. Fix the failure and apply again, or revert the code, review the new preview, and apply against the current state. Restoring an older state file does not restore real cloud resources.
 
-`pm deploy` invokes each application's client-owned rollback task if deploy or health fails. The task uses the platform's previous revision or immutable artifact history. Premise does not keep an artifact ledger or recovery state machine. A successful rollback does not turn the failed deployment green. If rollback changes a Pulumi-managed setting, update the desired configuration before the next apply.
+`pm deploy` invokes each application's client-owned rollback task if deploy or health fails. The task uses the platform's previous revision or immutable artifact history. Premise does not keep an artifact ledger or recovery state machine. A successful rollback does not turn the failed deployment green. Post-health `e2e` failures fail the deployment without invoking rollback. If rollback changes a Pulumi-managed setting, update the desired configuration before the next apply.
 
 Infrastructure and migration failures stop the pipeline. They do not trigger application rollback or database down migrations. Pulumi owns state locking. The hosted workflows serialize each environment with GitHub concurrency groups.
 
