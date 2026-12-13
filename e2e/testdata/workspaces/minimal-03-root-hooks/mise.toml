@@ -1,0 +1,35 @@
+monorepo_root = true
+
+[tasks.migrate]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "root:migrate:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "migrate" ]
+'''
+
+[tasks.deploy]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "root:deploy:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "deploy" ]
+'''
+
+[tasks.health]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "root:health:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "health" ]
+'''
+
+[tasks.rollback]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "root:rollback:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+'''
+
+[tasks.e2e]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "root:e2e:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "e2e" ]
+'''

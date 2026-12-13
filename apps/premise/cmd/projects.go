@@ -76,7 +76,7 @@ func ProjectsListCommand() *cobra.Command {
 			return nil
 		},
 	}
-	command.Flags().StringVar(&projectType, "type", "", "filter by app or lib")
+	command.Flags().StringVar(&projectType, "type", "", "filter by app, lib, or e2e")
 	command.Flags().StringVar(&flowName, "flow", "on-commit", "CI flow")
 	command.Flags().StringVar(&platformMode, "platform-mode", "", "filter by single or multi platform")
 	command.Flags().StringVar(&eligibility, "eligibility", "", "filter by eligible, excluded, or all")

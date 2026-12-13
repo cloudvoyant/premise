@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -20,14 +21,26 @@ type DeployOptions struct {
 
 // Public API -----------------------------------------------------------------
 
-// RunApplicationDeployment runs application deploy and health tasks.
-// On failure, client rollback tasks use the deployment platform's revision history.
+// RunApplicationDeployment runs application deploy, health, and optional post-health e2e tasks.
+// On deploy or health failure, client rollback tasks use the deployment platform's revision history.
+// Post-health e2e failures stop without triggering rollback.
 func RunApplicationDeployment(ctx context.Context, root string, options DeployOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
 	if err != nil {
 		return err
 	}
-	if manifest.Workspace.Deployment == nil {
+	targets, err := resolveDeploymentTargets(root, manifest)
+	if err != nil {
+		return err
+	}
+	hasHook := false
+	for _, target := range targets {
+		if target.Deploy != "" || target.Health != "" || target.E2E != "" {
+			hasHook = true
+			break
+		}
+	}
+	if !hasHook {
 		return nil
 	}
 	destination, err := ResolveInfrastructure(root, options.InfraOptions)
@@ -40,32 +53,48 @@ func RunApplicationDeployment(ctx context.Context, root string, options DeployOp
 		"PM_INFRA_BACKEND": options.Backend, "PM_RELEASE": options.Release,
 	}
 	runner := infraCommandRunner{stdin: stdin, stdout: stdout, stderr: stderr}
-	applications := manifest.Workspace.Deployment.Applications
-	var attempted []DeploymentApplication
+	var attempted []deploymentTarget
 	rollback := func(phase string, failure error) error {
 		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 		defer cancel()
 		environment["PM_FAILED_PHASE"] = phase
 		failures := []error{failure}
 		for index := len(attempted) - 1; index >= 0; index-- {
-			app := attempted[index]
-			if err := runDeploymentTask(recovery, root, manifest, taskReference{Project: app.Project, Task: app.Rollback}, environment, runner, options); err != nil {
-				failures = append(failures, fmt.Errorf("rollback %s: %w", app.Project, err))
+			target := attempted[index]
+			if target.Rollback == "" {
+				continue
+			}
+			if err := runDeploymentTargetTask(recovery, root, target, target.Rollback, environment, runner, options); err != nil {
+				failures = append(failures, fmt.Errorf("rollback %s: %w", target.Name, err))
 			}
 		}
 		return errors.Join(failures...)
 	}
-	for _, app := range applications {
-		attempted = append(attempted, app)
-		if app.Deploy != "" {
-			if err := runDeploymentTask(ctx, root, manifest, taskReference{Project: app.Project, Task: app.Deploy}, environment, runner, options); err != nil {
+	for _, target := range targets {
+		if target.Deploy == "" && target.Health == "" {
+			continue
+		}
+		attempted = append(attempted, target)
+		if target.Deploy != "" {
+			if err := runDeploymentTargetTask(ctx, root, target, target.Deploy, environment, runner, options); err != nil {
 				return rollback("deploy", err)
 			}
 		}
 	}
-	for _, app := range applications {
-		if err := runDeploymentTask(ctx, root, manifest, taskReference{Project: app.Project, Task: app.Health}, environment, runner, options); err != nil {
+	for _, target := range targets {
+		if target.Health == "" {
+			continue
+		}
+		if err := runDeploymentTargetTask(ctx, root, target, target.Health, environment, runner, options); err != nil {
 			return rollback("health", err)
+		}
+	}
+	for _, target := range targets {
+		if target.E2E == "" {
+			continue
+		}
+		if err := runDeploymentTargetTask(ctx, root, target, target.E2E, environment, runner, options); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -73,23 +102,169 @@ func RunApplicationDeployment(ctx context.Context, root string, options DeployOp
 
 // Private helpers ------------------------------------------------------------
 
-type taskReference struct{ Project, Task string }
+type deploymentTarget struct {
+	Name      string
+	Directory string
+	Migrate   string
+	Deploy    string
+	Health    string
+	Rollback  string
+	E2E       string
+}
 
-func runDeploymentTask(ctx context.Context, root string, manifest Config, ref taskReference, base map[string]string, runner infraCommandRunner, options DeployOptions) error {
-	var project Project
-	for _, candidate := range manifest.Workspace.Projects {
-		if candidate.Name == ref.Project {
-			project = candidate
-			break
+type conventionHooks struct {
+	migrate  string
+	deploy   string
+	health   string
+	rollback string
+	e2e      string
+}
+
+func (hooks conventionHooks) any() bool {
+	return hooks.migrate != "" || hooks.deploy != "" || hooks.health != "" || hooks.rollback != "" || hooks.e2e != ""
+}
+
+func resolveDeploymentTargets(root string, manifest Config) ([]deploymentTarget, error) {
+	if manifest.Workspace.Deployment != nil && len(manifest.Workspace.Deployment.Applications) > 0 {
+		return resolveExplicitDeploymentTargets(root, manifest)
+	}
+	if effectiveWorkspaceKind(manifest) == ProjectKindTemplateRegistry {
+		return nil, nil
+	}
+	return discoverConventionDeploymentTargets(root, manifest)
+}
+
+func resolveExplicitDeploymentTargets(root string, manifest Config) ([]deploymentTarget, error) {
+	projects := make(map[string]Project, len(manifest.Workspace.Projects))
+	for _, project := range manifest.Workspace.Projects {
+		projects[project.Name] = project
+	}
+	targets := make([]deploymentTarget, 0, len(manifest.Workspace.Deployment.Applications))
+	for _, app := range manifest.Workspace.Deployment.Applications {
+		relPath := app.Path
+		if relPath == "" {
+			project, ok := projects[app.Project]
+			if !ok {
+				return nil, fmt.Errorf("cannot resolve deployment application %q: not declared in premise.yaml", app.Project)
+			}
+			relPath = project.Path
+		}
+		directory, err := TemplateDirectory(root, relPath)
+		if err != nil {
+			return nil, err
+		}
+		migrateTask := app.Migrate
+		if migrateTask == "" {
+			hooks, _, err := inspectConventionDeploymentHooks(app.Project, filepath.Join(directory, "mise.toml"))
+			if err != nil {
+				return nil, fmt.Errorf("inspect %s migration task: %w", app.Project, err)
+			}
+			migrateTask = hooks.migrate
+		}
+		targets = append(targets, deploymentTarget{
+			Name:      app.Project,
+			Directory: directory,
+			Migrate:   migrateTask,
+			Deploy:    app.Deploy,
+			Health:    app.Health,
+			Rollback:  app.Rollback,
+			E2E:       app.E2E,
+		})
+	}
+	return targets, nil
+}
+
+func discoverConventionDeploymentTargets(root string, manifest Config) ([]deploymentTarget, error) {
+	var apps []Project
+	for _, project := range manifest.Workspace.Projects {
+		if strings.HasPrefix(filepath.ToSlash(project.Path), "apps/") {
+			apps = append(apps, project)
 		}
 	}
-	if project.Name == "" {
-		return fmt.Errorf("cannot run task %q: application %q is not declared in premise.yaml", ref.Task, ref.Project)
+	sort.Slice(apps, func(i, j int) bool {
+		return apps[i].Path < apps[j].Path
+	})
+
+	var targets []deploymentTarget
+	usedNames := map[string]bool{}
+	for _, project := range apps {
+		directory, err := TemplateDirectory(root, project.Path)
+		if err != nil {
+			return nil, err
+		}
+		hooks, found, err := inspectConventionDeploymentHooks(project.Name, filepath.Join(directory, "mise.toml"))
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		usedNames[project.Name] = true
+		targets = append(targets, deploymentTarget{
+			Name:      project.Name,
+			Directory: directory,
+			Migrate:   hooks.migrate,
+			Deploy:    hooks.deploy,
+			Health:    hooks.health,
+			Rollback:  hooks.rollback,
+			E2E:       hooks.e2e,
+		})
 	}
-	directory, err := TemplateDirectory(root, project.Path)
+
+	rootHooks, found, err := inspectConventionDeploymentHooks("workspace", filepath.Join(root, "mise.toml"))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if found {
+		rootName := "workspace"
+		if usedNames[rootName] {
+			rootName = "root"
+		}
+		targets = append(targets, deploymentTarget{
+			Name:      rootName,
+			Directory: filepath.Clean(root),
+			Migrate:   rootHooks.migrate,
+			Deploy:    rootHooks.deploy,
+			Health:    rootHooks.health,
+			Rollback:  rootHooks.rollback,
+			E2E:       rootHooks.e2e,
+		})
+	}
+	return targets, nil
+}
+
+func inspectConventionDeploymentHooks(label, misePath string) (conventionHooks, bool, error) {
+	data, err := os.ReadFile(misePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return conventionHooks{}, false, nil
+	}
+	if err != nil {
+		return conventionHooks{}, false, err
+	}
+	configuration, err := ExtractMiseConfig(label, data)
+	if err != nil {
+		return conventionHooks{}, false, err
+	}
+	var hooks conventionHooks
+	if _, ok := configuration.Tasks["migrate"]; ok {
+		hooks.migrate = "migrate"
+	}
+	if _, ok := configuration.Tasks["deploy"]; ok {
+		hooks.deploy = "deploy"
+	}
+	if _, ok := configuration.Tasks["health"]; ok {
+		hooks.health = "health"
+	}
+	if _, ok := configuration.Tasks["rollback"]; ok {
+		hooks.rollback = "rollback"
+	}
+	if _, ok := configuration.Tasks["e2e"]; ok {
+		hooks.e2e = "e2e"
+	}
+	return hooks, hooks.any(), nil
+}
+
+func runDeploymentTargetTask(ctx context.Context, root string, target deploymentTarget, task string, base map[string]string, runner infraCommandRunner, options DeployOptions) error {
 	environment := withoutEnvironment(os.Environ(), "PM_FAILED_PHASE", "MISE_CEILING_PATHS")
 	for key, value := range base {
 		environment = withoutEnvironment(environment, key)
@@ -105,13 +280,13 @@ func runDeploymentTask(ctx context.Context, root string, manifest Config, ref ta
 	}
 	output := &secretRedactor{destination: runner.stdout, values: sensitive}
 	diagnostics := &secretRedactor{destination: runner.stderr, values: sensitive}
-	command := exec.CommandContext(ctx, "mise", "run", ref.Task, "--", options.Environment)
-	command.Dir = directory
+	command := exec.CommandContext(ctx, "mise", "run", task, "--", options.Environment)
+	command.Dir = target.Directory
 	command.Env = environment
 	command.Stdin, command.Stdout, command.Stderr = runner.stdin, output, diagnostics
 	runErr := command.Run()
 	if runErr != nil {
-		runErr = fmt.Errorf("run %s for %s in %s: %w", ref.Task, ref.Project, options.Environment, runErr)
+		runErr = fmt.Errorf("run %s for %s in %s: %w", task, target.Name, options.Environment, runErr)
 	}
 	return errors.Join(runErr, output.Flush(), diagnostics.Flush())
 }

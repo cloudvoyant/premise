@@ -82,6 +82,10 @@ func Generate(ctx context.Context, cwd, selector string, options GenerateOptions
 	if err != nil {
 		return err
 	}
+	rawWorkspaceManifest, err := loadRawManifest(workspaceManifestPath)
+	if err != nil {
+		return err
+	}
 
 	fmt.Fprintf(output, "Resolving template source %s...\n", selector)
 	started := time.Now()
@@ -178,16 +182,12 @@ func Generate(ctx context.Context, cwd, selector string, options GenerateOptions
 		Version:  template.Version,
 		CI:       template.CI,
 		Path:     filepath.ToSlash(relativeDestination),
-		Answers:  answers,
 		Package:  packageDeclaration,
 	}
-	if err := workspaceManifest.MergePackageManagers(templateManifest.Workspace.PackageManagers...); err != nil {
+	if err := recordGeneratedProject(&rawWorkspaceManifest, workspaceManifest, templateManifest.Workspace.PackageManagers, project); err != nil {
 		return errors.Join(err, removeGeneratedDestination(destination), plan.rollbackRoot())
 	}
-	if err := workspaceManifest.AddProject(project); err != nil {
-		return errors.Join(err, removeGeneratedDestination(destination), plan.rollbackRoot())
-	}
-	if err := SaveManifest(workspaceManifestPath, workspaceManifest); err != nil {
+	if err := SaveManifest(workspaceManifestPath, rawWorkspaceManifest); err != nil {
 		return errors.Join(err, removeGeneratedDestination(destination), plan.rollbackRoot())
 	}
 	plan.rootBackups = nil

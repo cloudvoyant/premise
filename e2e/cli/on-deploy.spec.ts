@@ -3,7 +3,7 @@
  * @module-tag cli
  * @module-tag on-deploy
  */
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -14,6 +14,7 @@ import {
 } from "../../libs/testutils/fixtures.js";
 import { isLiveOrRecordMode } from "../../libs/testutils/mode.js";
 import { TESTDATA_ROOT } from "../../libs/testutils/premise-harness.js";
+import { installPulumiReplayShim } from "../../libs/testutils/shims.js";
 import { hostCIPlatform } from "../../libs/tsutils/fs.js";
 import { assertSavedPulumiState, readGcsObject } from "../../libs/tsutils/gcsx.js";
 
@@ -156,4 +157,196 @@ describe("premise on-deploy", { tags: ["e2e", "cli", "ci", "on-deploy"] }, () =>
       });
     });
   });
+
+  describe("Given a minimal 0.3 workspace with convention hooks", { tags: ["replay"] }, () => {
+    describe("When deploying dev with auto-discovered hooks", () => {
+      const suite = useSuiteHarness("on_deploy_minimal_03_convention", import.meta.filename, {
+        env: { PM_RELEASE: "A" },
+      });
+      let okEvents = "";
+      let healthFailCode: number | null = 0;
+      let healthFailEvents = "";
+      let e2eFailCode: number | null = 0;
+      let e2eFailEvents = "";
+
+      beforeAll(async () => {
+        const h = suite();
+        await copyScaffold(join(TESTDATA_ROOT, "workspaces/minimal-03"), h.workspace);
+        await h.initGit("chore: initial minimal 0.3 workspace", "v1.0.0");
+        const shimBin = await installPulumiReplayShim(h);
+        const credFile = join(h.outputDir, "gcp-adc.json");
+        await writeFile(credFile, '{"type":"authorized_user"}\n', { mode: 0o600 });
+        const baseEnv = {
+          PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+          GOOGLE_APPLICATION_CREDENTIALS: credFile,
+        };
+
+        const okFile = join(h.outputDir, "events-ok.log");
+        await h.pm(["ci", "flow", "on-deploy", "--environment", "dev"], {
+          env: { ...baseEnv, PREMISE_TEST_EVENTS: okFile },
+        });
+        okEvents = await readFile(okFile, "utf8");
+
+        const healthFile = join(h.outputDir, "events-health-fail.log");
+        const healthFail = await h.pmFail(["deploy", "--env", "dev"], {
+          env: { ...baseEnv, PREMISE_TEST_EVENTS: healthFile, PREMISE_TEST_FAIL_TASK: "health" },
+        });
+        healthFailCode = healthFail.code;
+        healthFailEvents = await readFile(healthFile, "utf8");
+
+        const e2eFile = join(h.outputDir, "events-e2e-fail.log");
+        const e2eFail = await h.pmFail(["deploy", "--env", "dev"], {
+          env: { ...baseEnv, PREMISE_TEST_EVENTS: e2eFile, PREMISE_TEST_FAIL_TASK: "e2e" },
+        });
+        e2eFailCode = e2eFail.code;
+        e2eFailEvents = await readFile(e2eFile, "utf8");
+        await h.writeManifest();
+      });
+
+      it("It should run infra apply, migrate, deploy, health, and e2e in order on the direct backend", () => {
+        expect(okEvents).toContain("pulumi:gs://example-state/minimal-03:up --stack dev --yes");
+        const applyIdx = okEvents.indexOf("up --stack dev --yes");
+        const migrateIdx = okEvents.indexOf("web:migrate:dev");
+        const deployIdx = okEvents.indexOf("web:deploy:dev");
+        const healthIdx = okEvents.indexOf("web:health:dev");
+        const e2eIdx = okEvents.indexOf("web:e2e:dev");
+        expect(applyIdx).toBeGreaterThan(-1);
+        expect(migrateIdx).toBeGreaterThan(applyIdx);
+        expect(deployIdx).toBeGreaterThan(migrateIdx);
+        expect(healthIdx).toBeGreaterThan(deployIdx);
+        expect(e2eIdx).toBeGreaterThan(healthIdx);
+      });
+
+      it("It should roll back on health failure without running e2e", () => {
+        expect(healthFailCode).not.toBe(0);
+        expect(healthFailEvents).toContain("web:deploy:dev");
+        expect(healthFailEvents).toContain("web:health:dev");
+        expect(healthFailEvents).toContain("web:rollback:dev");
+        expect(healthFailEvents).not.toContain("web:e2e:dev");
+      });
+
+      it("It should stop without rollback when post-health e2e fails", () => {
+        expect(e2eFailCode).not.toBe(0);
+        expect(e2eFailEvents).toContain("web:health:dev");
+        expect(e2eFailEvents).toContain("web:e2e:dev");
+        expect(e2eFailEvents).not.toContain("web:rollback:dev");
+      });
+    });
+  });
+
+  describe(
+    "Given a minimal 0.3 workspace with root mise.toml hooks and omitted workspace.infra",
+    { tags: ["replay"] },
+    () => {
+      describe("When deploying dev with PULUMI_BACKEND_URL", () => {
+        const suite = useSuiteHarness("on_deploy_minimal_03_root_hooks", import.meta.filename, {
+          env: { PM_RELEASE: "A" },
+        });
+        let planOutput = "";
+        let events = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/minimal-03-root-hooks"), h.workspace);
+          await h.initGit("chore: initial root hooks workspace", "v1.0.0");
+          const shimBin = await installPulumiReplayShim(h);
+          const credFile = join(h.outputDir, "gcp-adc.json");
+          await writeFile(credFile, '{"type":"authorized_user"}\n', { mode: 0o600 });
+          const eventsFile = join(h.outputDir, "events-root.log");
+
+          planOutput = (await h.pm(["ci", "plan", "--ci-output"])).stdout;
+          await h.pm(["ci", "flow", "on-deploy", "--environment", "dev"], {
+            env: {
+              PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+              PULUMI_BACKEND_URL: "gs://root-hooks-state/app",
+              GOOGLE_APPLICATION_CREDENTIALS: credFile,
+              PREMISE_TEST_EVENTS: eventsFile,
+            },
+          });
+          events = await readFile(eventsFile, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should auto-detect infra/env/Pulumi.yaml and root migrations in CI plan", () => {
+          expect(planOutput).toContain("mode=none\n");
+          expect(planOutput).toContain("has_infra=true\n");
+          expect(planOutput).toContain("has_env_infra=true\n");
+          expect(planOutput).toContain("has_migrations=true\n");
+        });
+
+        it("It should execute root migrate, deploy, health, and e2e hooks in order", () => {
+          expect(events).toContain("pulumi:gs://root-hooks-state/app:up --stack dev --yes");
+          expect(events).toContain("root:migrate:dev");
+          expect(events).toContain("root:deploy:dev");
+          expect(events).toContain("root:health:dev");
+          expect(events).toContain("root:e2e:dev");
+        });
+      });
+    },
+  );
+
+  describe(
+    "Given a legacy 0.2 workspace with named backends and explicit deployment applications",
+    { tags: ["replay"] },
+    () => {
+      describe("When deploying dev and stage", () => {
+        const suite = useSuiteHarness("on_deploy_legacy_02", import.meta.filename, {
+          env: { PM_RELEASE: "A" },
+        });
+        let devEvents = "";
+        let stageEvents = "";
+        let failCode: number | null = 0;
+        let failEvents = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/legacy-02"), h.workspace);
+          await h.initGit("chore: initial legacy 0.2 workspace", "v1.0.0");
+          const shimBin = await installPulumiReplayShim(h);
+          const credFile = join(h.outputDir, "gcp-adc.json");
+          await writeFile(credFile, '{"type":"authorized_user"}\n', { mode: 0o600 });
+          const baseEnv = {
+            PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+            GOOGLE_APPLICATION_CREDENTIALS: credFile,
+          };
+
+          const devFile = join(h.outputDir, "events-dev.log");
+          await h.pm(["ci", "flow", "on-deploy", "--environment", "dev"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: devFile },
+          });
+          devEvents = await readFile(devFile, "utf8");
+
+          const stageFile = join(h.outputDir, "events-stage.log");
+          await h.pm(["ci", "flow", "on-deploy", "--environment", "stage"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: stageFile },
+          });
+          stageEvents = await readFile(stageFile, "utf8");
+
+          const failFile = join(h.outputDir, "events-fail.log");
+          const failed = await h.pmFail(["deploy", "--env", "dev"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: failFile, PREMISE_TEST_FAIL_TASK: "health" },
+          });
+          failCode = failed.code;
+          failEvents = await readFile(failFile, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should resolve legacy named backends and run explicit tasks without implicit e2e", () => {
+          expect(devEvents).toContain("pulumi:gs://legacy-state/primary:up --stack dev --yes");
+          expect(devEvents).toContain("web:migrate:dev");
+          expect(devEvents).toContain("web:deploy:dev");
+          expect(devEvents).toContain("web:health:dev");
+          expect(devEvents).not.toContain("web:e2e:dev");
+          expect(stageEvents).toContain(
+            "pulumi:file:///tmp/premise-legacy-local:up --stack stage --yes",
+          );
+        });
+
+        it("It should trigger explicit client rollback on health failure", () => {
+          expect(failCode).not.toBe(0);
+          expect(failEvents).toContain("web:rollback:dev");
+        });
+      });
+    },
+  );
 });

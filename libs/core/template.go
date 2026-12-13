@@ -91,7 +91,7 @@ func RenderTemplateMise(kind string) (string, error) {
 
 func InitializeTemplate(root, kind string) (string, error) {
 	manifestPath := filepath.Join(root, ManifestFilename)
-	manifest, err := LoadManifest(manifestPath)
+	manifest, err := loadRawManifest(manifestPath)
 	if err != nil {
 		return "", fmt.Errorf("load template manifest: %w", err)
 	}

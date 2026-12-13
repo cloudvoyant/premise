@@ -1,0 +1,5 @@
+[tasks.install]
+run = 'true'
+
+[tasks.test]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "smoke:test" >> "$PREMISE_TEST_EVENTS"; fi'

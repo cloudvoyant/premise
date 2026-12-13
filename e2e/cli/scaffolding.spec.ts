@@ -241,11 +241,14 @@ describe("premise scaffolding", { tags: ["e2e", "cli", "scaffolding", "replay"] 
           }
         });
 
-        it("It should record project provenance and leave no temporary directories", async () => {
+        it("It should record project provenance without persisted answers and leave no temporary directories", async () => {
           const h = suite();
           const manifest = await h.readFile("premise.yaml");
+          const workspaceMise = await h.readFile("mise.toml");
           expect(manifest).toContain("name: helper");
           expect(manifest).toContain("name: tool");
+          expect(manifest).not.toContain("answers:");
+          expect(workspaceMise).toContain("e2e/*");
           await assertNoTempDirs(join(h.workspace, "apps"), join(h.workspace, "libs"));
         });
       });
@@ -706,6 +709,87 @@ describe("premise scaffolding", { tags: ["e2e", "cli", "scaffolding", "replay"] 
         await h.writeManifest();
       },
     );
+  });
+
+  describe("Given a minimal 0.3 workspace", { tags: ["smoke"] }, () => {
+    describe("When listing projects, planning CI, and running on-commit checks", () => {
+      const suite = useSuiteHarness("scaffolding_minimal_03", import.meta.filename);
+      let allProjectsJson = "";
+      let e2eProjectsJson = "";
+      let planOutput = "";
+      let events = "";
+
+      beforeAll(async () => {
+        const h = suite();
+        await copyScaffold(join(TESTDATA_ROOT, "workspaces/minimal-03"), h.workspace);
+        await h.initGit("chore: initial minimal workspace", "v1.0.0");
+        allProjectsJson = (await h.pm(["projects", "ls", "--json"])).stdout;
+        e2eProjectsJson = (await h.pm(["projects", "ls", "--type", "e2e", "--json"])).stdout;
+        planOutput = (await h.pm(["ci", "plan", "--ci-output"])).stdout;
+        const eventsFile = join(h.outputDir, "events.log");
+        await h.pm(["ci", "flow", "on-commit", "--release", "none"], {
+          env: { PREMISE_TEST_EVENTS: eventsFile },
+        });
+        events = await readFile(eventsFile, "utf8");
+        await h.writeManifest();
+      });
+
+      it("It should auto-discover apps, libs, and e2e projects and filter with --type e2e", () => {
+        const all = JSON.parse(allProjectsJson) as Array<{
+          name: string;
+          path: string;
+          kind: string;
+        }>;
+        const e2eOnly = JSON.parse(e2eProjectsJson) as Array<{
+          name: string;
+          path: string;
+          kind: string;
+        }>;
+        expect(all.map((p) => `${p.kind}:${p.path}`)).toEqual([
+          "app:apps/web",
+          "e2e:e2e/smoke",
+          "lib:libs/shared",
+        ]);
+        expect(e2eOnly.map((p) => `${p.kind}:${p.path}`)).toEqual(["e2e:e2e/smoke"]);
+      });
+
+      it("It should detect infra and migrations without workspace.deployment", () => {
+        expect(planOutput).toContain("has_infra=true\n");
+        expect(planOutput).toContain("has_env_infra=true\n");
+        expect(planOutput).toContain("has_shared_infra=true\n");
+        expect(planOutput).toContain("has_migrations=true\n");
+      });
+
+      it("It should run checks across discovered apps, libs, and e2e projects", () => {
+        expect(events).toContain("web:test");
+        expect(events).toContain("shared:test");
+        expect(events).toContain("smoke:test");
+      });
+    });
+  });
+
+  describe("Given a legacy 0.2 workspace", () => {
+    describe("When listing projects and planning CI", () => {
+      const suite = useSuiteHarness("scaffolding_legacy_02", import.meta.filename);
+      let projectsJson = "";
+      let planOutput = "";
+
+      beforeAll(async () => {
+        const h = suite();
+        await copyScaffold(join(TESTDATA_ROOT, "workspaces/legacy-02"), h.workspace);
+        await h.initGit("chore: initial legacy workspace", "v1.0.0");
+        projectsJson = (await h.pm(["projects", "ls", "--json"])).stdout;
+        planOutput = (await h.pm(["ci", "plan", "--ci-output"])).stdout;
+        await h.writeManifest();
+      });
+
+      it("It should accept explicit 0.2 projects with answers and named backends", () => {
+        const projects = JSON.parse(projectsJson) as Array<{ name: string; path: string }>;
+        expect(projects.map((p) => p.name)).toEqual(["web", "shared"]);
+        expect(planOutput).toContain("has_infra=true\n");
+        expect(planOutput).toContain("has_migrations=true\n");
+      });
+    });
   });
 });
 

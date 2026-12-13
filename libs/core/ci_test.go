@@ -627,6 +627,10 @@ func TestCIPlanAndSharedOnMergeFlows(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CI", "")
+			t.Setenv("GITHUB_ACTIONS", "")
+			t.Setenv("GITLAB_CI", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			t.Setenv("PULUMI_LOG", logFile)
 
 			// Act.
@@ -675,6 +679,10 @@ func TestCIPlanAndSharedOnMergeFlows(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CI", "")
+			t.Setenv("GITHUB_ACTIONS", "")
+			t.Setenv("GITLAB_CI", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			t.Setenv("PULUMI_LOG", logFile)
 
 			// Act.
@@ -693,6 +701,82 @@ func TestCIPlanAndSharedOnMergeFlows(t *testing.T) {
 			devUp := strings.Index(logged, "infra/env|up --stack dev --yes")
 			if sharedUp == -1 || devUp == -1 || sharedUp >= devUp {
 				t.Fatalf("expected shared apply before dev apply, got:\n%s", logged)
+			}
+		})
+	})
+}
+
+func TestCIPlanAutoDiscoveryAndE2EProjects(t *testing.T) {
+	t.Run("when planning a minimal 0.3 workspace with e2e and infra/env/Pulumi.yaml", func(t *testing.T) {
+		root := t.TempDir()
+		for _, relative := range []string{"apps/web", "e2e/smoke"} {
+			if err := os.MkdirAll(filepath.Join(root, relative), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, "apps/web/mise.toml"), []byte("[tasks.migrate]\nrun = 'true'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "e2e/smoke/mise.toml"), []byte("[tasks.test]\nrun = 'true'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "minimal")
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte("workspace:\n  name: minimal\n  schema-version: \"0.3\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects, projErr := SelectCIProjects(root, manifest, CIFlowOnCommit)
+		schedule, schedErr := PlanCISchedule(t.Context(), root, manifest, CIFlowOnCommit, "", "")
+
+		t.Run("it selects e2e projects with kind e2e", func(t *testing.T) {
+			if projErr != nil {
+				t.Fatal(projErr)
+			}
+			if len(projects) != 2 || projects[1].Name != "smoke" || projects[1].Kind != "e2e" {
+				t.Fatalf("projects = %#v", projects)
+			}
+		})
+
+		t.Run("it detects infra and migrations without workspace.infra or workspace.deployment", func(t *testing.T) {
+			if schedErr != nil {
+				t.Fatal(schedErr)
+			}
+			if !schedule.HasInfrastructure || !schedule.HasEnvInfrastructure || schedule.HasSharedInfrastructure {
+				t.Fatalf("infra flags = %+v", schedule)
+			}
+			if len(schedule.Migrations) != 1 || schedule.Migrations[0].Name != "web" {
+				t.Fatalf("migrations = %#v, want [web]", schedule.Migrations)
+			}
+		})
+	})
+
+	t.Run("when running checks on an e2e project without optional build or lint tasks", func(t *testing.T) {
+		root := t.TempDir()
+		e2eDir := filepath.Join(root, "e2e/smoke")
+		if err := os.MkdirAll(e2eDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runner := newFakeCIRunner()
+		runner.tasks[e2eDir+"|build"] = false
+		runner.tasks[e2eDir+"|format:check"] = false
+		runner.tasks[e2eDir+"|lint"] = false
+
+		err := runSelectedProject(t.Context(), root, CIPlatformProject{Name: "smoke", Path: "e2e/smoke", Kind: "e2e"}, "linux", CIFlowOnCommit, "preview", "", "", "", runner)
+
+		t.Run("it runs install and test while skipping absent optional tasks", func(t *testing.T) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []ciCall{
+				{directory: e2eDir, environment: []string{}, name: "mise", arguments: []string{"install"}},
+				{directory: e2eDir, environment: []string{}, name: "mise", arguments: []string{"run", "test"}},
+			}
+			if !reflect.DeepEqual(runner.calls, want) {
+				t.Fatalf("calls = %#v, want %#v", runner.calls, want)
 			}
 		})
 	})

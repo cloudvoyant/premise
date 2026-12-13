@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	ManifestFilename = "premise.yaml"
-	SchemaVersion    = "0.2"
+	ManifestFilename    = "premise.yaml"
+	SchemaVersion       = "0.3"
+	LegacySchemaVersion = "0.2"
 )
 
 var (
@@ -55,8 +56,8 @@ type Workspace struct {
 	Kind            ProjectKind     `yaml:"kind,omitempty"`
 	SchemaVersion   string          `yaml:"schema-version"`
 	PackageManagers []string        `yaml:"package_managers,omitempty"`
-	Providers       Providers       `yaml:"providers"`
-	Projects        []Project       `yaml:"projects"`
+	Providers       Providers       `yaml:"providers,omitempty"`
+	Projects        []Project       `yaml:"projects,omitempty"`
 	Infra           *Infrastructure `yaml:"infra,omitempty"`
 	Deployment      *Deployment     `yaml:"deployment,omitempty"`
 	Release         *Release        `yaml:"release,omitempty"`
@@ -69,11 +70,11 @@ type Release struct {
 }
 
 type Providers struct {
-	CI         string `yaml:"ci"`
-	Tools      string `yaml:"tools"`
-	Tasks      string `yaml:"tasks"`
-	Infra      string `yaml:"infra"`
-	Versioning string `yaml:"versioning"`
+	CI         string `yaml:"ci,omitempty"`
+	Tools      string `yaml:"tools,omitempty"`
+	Tasks      string `yaml:"tasks,omitempty"`
+	Infra      string `yaml:"infra,omitempty"`
+	Versioning string `yaml:"versioning,omitempty"`
 }
 
 type PlatformDeclaration struct {
@@ -92,9 +93,9 @@ type PackageDeclaration struct {
 
 type Project struct {
 	Name     string              `yaml:"name"`
-	Template string              `yaml:"template"`
+	Template string              `yaml:"template,omitempty"`
 	Version  string              `yaml:"version,omitempty"`
-	Path     string              `yaml:"path"`
+	Path     string              `yaml:"path,omitempty"`
 	CI       PlatformDeclaration `yaml:"ci,omitempty"`
 	Answers  map[string]string   `yaml:"answers,omitempty"`
 	Package  *PackageDeclaration `yaml:"package,omitempty"`
@@ -143,16 +144,19 @@ type InfraEnvironment struct {
 // Deployment selects applications and optional migration groups.
 type Deployment struct {
 	MigrationGroups map[string][]string     `yaml:"migration_groups,omitempty"`
-	Applications    []DeploymentApplication `yaml:"applications"`
+	Applications    []DeploymentApplication `yaml:"applications,omitempty"`
 }
 
 // DeploymentApplication names optional extra deploy work and required recovery tasks.
 // Pulumi deploys the app unless Deploy names an additional project task.
 type DeploymentApplication struct {
 	Project  string `yaml:"project"`
+	Path     string `yaml:"path,omitempty"`
+	Migrate  string `yaml:"migrate,omitempty"`
 	Deploy   string `yaml:"deploy,omitempty"`
 	Health   string `yaml:"health"`
 	Rollback string `yaml:"rollback"`
+	E2E      string `yaml:"e2e,omitempty"`
 }
 
 var validPlatforms = map[string]struct{}{"linux": {}, "macos": {}, "windows": {}}
@@ -174,60 +178,36 @@ func (manifest Config) KeepV0() bool {
 	return manifest.Workspace.Release != nil && manifest.Workspace.Release.KeepV0
 }
 
+// DefaultProviders returns the convention-first workspace provider defaults.
+func DefaultProviders() Providers {
+	return Providers{
+		CI:         "github",
+		Tools:      "mise",
+		Tasks:      "mise",
+		Infra:      "pulumi",
+		Versioning: "svu",
+	}
+}
+
 func NewManifest(name string) Config {
 	return Config{
 		Workspace: Workspace{
 			Name:          name,
 			SchemaVersion: SchemaVersion,
-			Providers: Providers{
-				CI:         "github",
-				Tools:      "mise",
-				Tasks:      "mise",
-				Infra:      "pulumi",
-				Versioning: "svu",
-			},
-			Projects: []Project{},
 		},
 	}
 }
 
 func LoadManifest(path string) (Config, error) {
-	file, err := os.Open(path)
+	raw, err := decodeManifest(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("open manifest: %w", err)
-	}
-	defer file.Close()
-
-	decoder := yaml.NewDecoder(file)
-	decoder.KnownFields(true)
-
-	var manifest Config
-	if err := decoder.Decode(&manifest); err != nil {
-		return Config{}, fmt.Errorf("decode manifest: %w", err)
-	}
-
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return Config{}, errors.New("decode manifest: multiple YAML documents are not supported")
-		}
-		return Config{}, fmt.Errorf("decode manifest: %w", err)
-	}
-
-	if manifest.Workspace.Projects == nil {
-		manifest.Workspace.Projects = []Project{}
-	}
-	if manifest.TemplateRegistry != nil && manifest.TemplateRegistry.Templates == nil {
-		manifest.TemplateRegistry.Templates = []Template{}
-	}
-	if err := manifest.Validate(); err != nil {
 		return Config{}, err
 	}
-	return manifest, nil
+	return resolveManifest(filepath.Dir(path), raw)
 }
 
 func SaveManifest(path string, manifest Config) error {
-	if err := manifest.Validate(); err != nil {
+	if _, err := resolveManifest(filepath.Dir(path), manifest); err != nil {
 		return err
 	}
 	data, err := yaml.Marshal(&manifest)
@@ -336,10 +316,10 @@ func InitializeWorkspace(root, workspaceMiseTemplate string, workflowAssets ...W
 	return manifestPath, nil
 }
 
-// HasProjectMiseConfigs reports whether the conventional app or library roots
-// contain at least one project-level mise.toml file.
+// HasProjectMiseConfigs reports whether the conventional app, library, or e2e
+// roots contain at least one project-level mise.toml file.
 func HasProjectMiseConfigs(root string) (bool, error) {
-	for _, directory := range []string{"apps", "libs"} {
+	for _, directory := range []string{"apps", "libs", "e2e"} {
 		entries, err := os.ReadDir(filepath.Join(root, directory))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -385,11 +365,15 @@ func FindManifest(start string) (string, string, error) {
 }
 
 func (manifest Config) Validate() error {
+	return manifest.validateWithContext(false)
+}
+
+func (manifest Config) validateWithContext(hasDiskInfra bool) error {
 	if strings.TrimSpace(manifest.Workspace.Name) == "" {
 		return errors.New("workspace.name is required")
 	}
-	if manifest.Workspace.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("workspace.schema-version must be %q", SchemaVersion)
+	if manifest.Workspace.SchemaVersion != SchemaVersion && manifest.Workspace.SchemaVersion != LegacySchemaVersion {
+		return fmt.Errorf("workspace.schema-version must be %q or %q", LegacySchemaVersion, SchemaVersion)
 	}
 	seenPackageManagers := make(map[string]struct{}, len(manifest.Workspace.PackageManagers))
 	for index, packageManager := range manifest.Workspace.PackageManagers {
@@ -517,9 +501,6 @@ func (manifest Config) Validate() error {
 		if err := ValidateProjectName(project.Name); err != nil {
 			return fmt.Errorf("workspace.projects[%d].name: %w", index, err)
 		}
-		if project.Template == "" {
-			return fmt.Errorf("workspace.projects[%d].template is required", index)
-		}
 		if project.Path == "" || filepath.IsAbs(project.Path) || escapesRoot(project.Path) {
 			return fmt.Errorf("workspace.projects[%d].path must be a relative path inside the workspace", index)
 		}
@@ -538,7 +519,7 @@ func (manifest Config) Validate() error {
 		projectNames[project.Name] = struct{}{}
 		projectPaths[project.Path] = struct{}{}
 	}
-	return validateInfrastructure(manifest)
+	return validateInfrastructure(manifest, hasDiskInfra)
 }
 
 func ValidatePlatformDeclaration(declaration PlatformDeclaration) error {
@@ -572,16 +553,20 @@ func (manifest Config) DeclaredTemplates() []Template {
 // workspace kind is authoritative when both forms are present.
 func (manifest Config) PublicationTargets() []Template {
 	var targets []Template
-	switch manifest.Workspace.Kind {
+	switch effectiveWorkspaceKind(manifest) {
 	case ProjectKindTemplateRegistry:
 		targets = append(targets, manifest.DeclaredTemplates()...)
 	default:
 		targets = make([]Template, 0, len(manifest.Workspace.Projects))
 		for _, project := range manifest.Workspace.Projects {
+			slashPath := filepath.ToSlash(project.Path)
+			if strings.HasPrefix(slashPath, "e2e/") {
+				continue
+			}
 			kind := ""
-			if strings.HasPrefix(filepath.ToSlash(project.Path), "apps/") {
+			if strings.HasPrefix(slashPath, "apps/") {
 				kind = "app"
-			} else if strings.HasPrefix(filepath.ToSlash(project.Path), "libs/") {
+			} else if strings.HasPrefix(slashPath, "libs/") {
 				kind = "lib"
 			}
 			targets = append(targets, Template{Name: project.Name, Kind: kind, Path: project.Path, Version: project.Version, CI: project.CI, Package: project.Package})
@@ -676,6 +661,232 @@ func ResolveSubstitutions(template Template, answers map[string]string) (map[str
 }
 
 // Private helpers ------------------------------------------------------------
+
+func decodeManifest(path string) (Config, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("open manifest: %w", err)
+	}
+	defer file.Close()
+
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+
+	var manifest Config
+	if err := decoder.Decode(&manifest); err != nil {
+		return Config{}, fmt.Errorf("decode manifest: %w", err)
+	}
+
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return Config{}, errors.New("decode manifest: multiple YAML documents are not supported")
+		}
+		return Config{}, fmt.Errorf("decode manifest: %w", err)
+	}
+
+	if manifest.TemplateRegistry != nil && manifest.TemplateRegistry.Templates == nil {
+		manifest.TemplateRegistry.Templates = []Template{}
+	}
+	return manifest, nil
+}
+
+func loadRawManifest(path string) (Config, error) {
+	raw, err := decodeManifest(path)
+	if err != nil {
+		return Config{}, err
+	}
+	if _, err := resolveManifest(filepath.Dir(path), raw); err != nil {
+		return Config{}, err
+	}
+	return raw, nil
+}
+
+func resolveManifest(root string, raw Config) (Config, error) {
+	manifest := raw
+	manifest.Workspace.Providers = applyProviderDefaults(manifest.Workspace.Providers)
+	if manifest.Workspace.Projects == nil {
+		manifest.Workspace.Projects = []Project{}
+	} else {
+		manifest.Workspace.Projects = append([]Project(nil), manifest.Workspace.Projects...)
+	}
+	if manifest.TemplateRegistry != nil && manifest.TemplateRegistry.Templates == nil {
+		manifest.TemplateRegistry.Templates = []Template{}
+	}
+
+	shouldDiscover := manifest.Workspace.Kind != ProjectKindTemplateRegistry && root != "" &&
+		(manifest.Workspace.SchemaVersion != LegacySchemaVersion || len(manifest.Workspace.Projects) == 0)
+	if shouldDiscover {
+		discovered, err := discoverWorkspaceProjects(root)
+		if err != nil {
+			return Config{}, err
+		}
+		manifest.Workspace.Projects = mergeWorkspaceProjects(manifest.Workspace.Projects, discovered)
+	}
+
+	if manifest.Workspace.Kind == "" {
+		hasMonorepo := false
+		if root != "" {
+			var err error
+			hasMonorepo, err = hasMonorepoRoot(root)
+			if err != nil {
+				return Config{}, err
+			}
+		}
+		if manifest.TemplateRegistry != nil && len(manifest.Workspace.Projects) == 0 && !hasMonorepo {
+			manifest.Workspace.Kind = ProjectKindTemplateRegistry
+		} else {
+			manifest.Workspace.Kind = ProjectKindMonorepo
+		}
+	}
+
+	hasDiskInfra := false
+	if root != "" {
+		hasEnv, hasShared := infrastructurePresence(root, manifest.Workspace.Infra)
+		hasDiskInfra = hasEnv || hasShared
+	}
+	if err := manifest.validateWithContext(hasDiskInfra); err != nil {
+		return Config{}, err
+	}
+	return manifest, nil
+}
+
+func applyProviderDefaults(providers Providers) Providers {
+	defaults := DefaultProviders()
+	if providers.CI == "" {
+		providers.CI = defaults.CI
+	}
+	if providers.Tools == "" {
+		providers.Tools = defaults.Tools
+	}
+	if providers.Tasks == "" {
+		providers.Tasks = defaults.Tasks
+	}
+	if providers.Infra == "" {
+		providers.Infra = defaults.Infra
+	}
+	if providers.Versioning == "" {
+		providers.Versioning = defaults.Versioning
+	}
+	return providers
+}
+
+func effectiveWorkspaceKind(manifest Config) ProjectKind {
+	if manifest.Workspace.Kind != "" {
+		return manifest.Workspace.Kind
+	}
+	if manifest.TemplateRegistry != nil && len(manifest.Workspace.Projects) == 0 {
+		return ProjectKindTemplateRegistry
+	}
+	return ProjectKindMonorepo
+}
+
+func discoverWorkspaceProjects(root string) ([]Project, error) {
+	var projects []Project
+	for _, directory := range []string{"apps", "libs", "e2e"} {
+		entries, err := os.ReadDir(filepath.Join(root, directory))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read %s projects: %w", directory, err)
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			if ValidateProjectName(entry.Name()) != nil {
+				continue
+			}
+			configPath := filepath.Join(root, directory, entry.Name(), "mise.toml")
+			info, err := os.Stat(configPath)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("inspect project mise config %s: %w", configPath, err)
+			}
+			if info.IsDir() {
+				continue
+			}
+			projects = append(projects, Project{
+				Name: entry.Name(),
+				Path: directory + "/" + entry.Name(),
+			})
+		}
+	}
+	sort.Slice(projects, func(i, j int) bool {
+		return projects[i].Path < projects[j].Path
+	})
+	return projects, nil
+}
+
+func mergeWorkspaceProjects(explicit, discovered []Project) []Project {
+	consumed := make([]bool, len(discovered))
+	merged := make([]Project, 0, len(explicit)+len(discovered))
+	for _, entry := range explicit {
+		if entry.Path != "" {
+			normalized := filepath.ToSlash(filepath.Clean(entry.Path))
+			for i, candidate := range discovered {
+				if !consumed[i] && candidate.Path == normalized {
+					consumed[i] = true
+					break
+				}
+			}
+		} else {
+			matchIndex := -1
+			matches := 0
+			for i, candidate := range discovered {
+				if !consumed[i] && candidate.Name == entry.Name {
+					matchIndex = i
+					matches++
+				}
+			}
+			if matches == 1 {
+				entry.Path = discovered[matchIndex].Path
+				consumed[matchIndex] = true
+			}
+		}
+		merged = append(merged, entry)
+	}
+	for i, candidate := range discovered {
+		if !consumed[i] {
+			merged = append(merged, candidate)
+		}
+	}
+	return merged
+}
+
+func isDirectBackendURL(value string) bool {
+	return strings.Contains(value, "://")
+}
+
+func recordGeneratedProject(raw *Config, effective Config, packageManagers []string, project Project) error {
+	for _, existing := range effective.Workspace.Projects {
+		if existing.Name == project.Name {
+			return fmt.Errorf("project %q is already registered", project.Name)
+		}
+		if existing.Path == project.Path {
+			return fmt.Errorf("project path %q is already registered", project.Path)
+		}
+	}
+	seen := make(map[string]struct{}, len(raw.Workspace.PackageManagers)+len(packageManagers))
+	for _, pm := range raw.Workspace.PackageManagers {
+		seen[pm] = struct{}{}
+	}
+	for _, pm := range packageManagers {
+		if _, exists := seen[pm]; exists {
+			continue
+		}
+		raw.Workspace.PackageManagers = append(raw.Workspace.PackageManagers, pm)
+		seen[pm] = struct{}{}
+	}
+	raw.Workspace.Projects = append(raw.Workspace.Projects, project)
+	sort.Slice(raw.Workspace.Projects, func(i, j int) bool {
+		return raw.Workspace.Projects[i].Path < raw.Workspace.Projects[j].Path
+	})
+	return nil
+}
 
 func validatePackageDeclaration(declaration *PackageDeclaration) error {
 	if declaration == nil {
@@ -881,7 +1092,7 @@ func escapesRoot(path string) bool {
 	return clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))
 }
 
-func validateInfrastructure(manifest Config) error {
+func validateInfrastructure(manifest Config, hasDiskInfra bool) error {
 	if manifest.Workspace.Infra != nil {
 		infra := manifest.Workspace.Infra
 		for _, directory := range []string{infra.Directory, infra.SharedDirectory} {
@@ -902,8 +1113,14 @@ func validateInfrastructure(manifest Config) error {
 			providerNames[name] = true
 		}
 
-		if _, ok := infra.Backends[infra.Backend]; infra.Backend != "" && !ok {
-			return fmt.Errorf("infrastructure default backend %q is not declared", infra.Backend)
+		if infra.Backend != "" {
+			if isDirectBackendURL(infra.Backend) {
+				if err := validateBackend(InfraBackend{URL: infra.Backend, AllowLocal: true}); err != nil {
+					return fmt.Errorf("infrastructure default backend: %w", err)
+				}
+			} else if _, ok := infra.Backends[infra.Backend]; !ok {
+				return fmt.Errorf("infrastructure default backend %q is not declared", infra.Backend)
+			}
 		}
 		for name, backend := range infra.Backends {
 			if err := validateBackend(backend); err != nil {
@@ -915,7 +1132,11 @@ func validateInfrastructure(manifest Config) error {
 				return fmt.Errorf("unsupported environment %q", name)
 			}
 			if env.Backend != "" {
-				if _, ok := infra.Backends[env.Backend]; !ok {
+				if isDirectBackendURL(env.Backend) {
+					if err := validateBackend(InfraBackend{URL: env.Backend, AllowLocal: true}); err != nil {
+						return fmt.Errorf("environment %s backend: %w", name, err)
+					}
+				} else if _, ok := infra.Backends[env.Backend]; !ok {
 					return fmt.Errorf("environment %s backend not declared", name)
 				}
 			}
@@ -925,7 +1146,7 @@ func validateInfrastructure(manifest Config) error {
 	if d == nil {
 		return nil
 	}
-	if manifest.Workspace.Infra == nil {
+	if manifest.Workspace.Infra == nil && !hasDiskInfra {
 		return fmt.Errorf("deployment requires workspace.infra to configure the client Pulumi project")
 	}
 	projects := map[string]Project{}
@@ -934,7 +1155,11 @@ func validateInfrastructure(manifest Config) error {
 	}
 	seen := map[string]bool{}
 	for _, a := range d.Applications {
-		if _, ok := projects[a.Project]; !ok {
+		if a.Path != "" {
+			if err := validateTemplatePath(a.Path); err != nil {
+				return fmt.Errorf("deployment app %s path: %w", a.Project, err)
+			}
+		} else if _, ok := projects[a.Project]; !ok {
 			return fmt.Errorf("unknown deployment app %s", a.Project)
 		}
 		if seen["app:"+a.Project] {
@@ -954,8 +1179,12 @@ func validateInfrastructure(manifest Config) error {
 			return fmt.Errorf("migration group %s must list applications", name)
 		}
 		for _, project := range members {
-			if !seen["app:"+project] {
-				return fmt.Errorf("migration group %s references %s, which is not a deployment application", name, project)
+			if len(d.Applications) > 0 {
+				if !seen["app:"+project] {
+					return fmt.Errorf("migration group %s references %s, which is not a deployment application", name, project)
+				}
+			} else if _, ok := projects[project]; !ok {
+				return fmt.Errorf("migration group %s references unknown project %s", name, project)
 			}
 			if grouped[project] {
 				return fmt.Errorf("application %s appears more than once in migration groups", project)

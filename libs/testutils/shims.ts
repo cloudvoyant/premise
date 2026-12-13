@@ -44,6 +44,31 @@ printf '{"type":"external_account","credential_source":{"file":"%s"}}\n' "$CI_OI
   });
 }
 
+/** Install a replay-mode `pulumi` shim that records invocations to PREMISE_TEST_EVENTS. */
+export function installPulumiReplayShim(h: PremiseHarness): Promise<string> {
+  return installCommandShims(h.outputDir, "pulumi-shim", {
+    pulumi: `#!/bin/sh
+set -eu
+if [ -n "\${PREMISE_TEST_EVENTS:-}" ]; then
+  printf 'pulumi:%s:%s\\n' "\${PULUMI_BACKEND_URL:-}" "$*" >> "$PREMISE_TEST_EVENTS"
+fi
+if [ "$1" = "stack" ] && [ "$2" = "ls" ]; then
+  printf '[{"name":"dev"},{"name":"stage"}]'
+  exit 0
+fi
+if [ "$1" = "stack" ] && [ "$2" = "export" ]; then
+  if [ "\${PREMISE_TEST_INFRA_EXISTS:-0}" = "1" ]; then
+    printf '{"deployment":{"resources":[{"type":"test:storage:Bucket"}]}}'
+  else
+    printf '{"deployment":{"resources":[]}}'
+  fi
+  exit 0
+fi
+exit 0
+`,
+  });
+}
+
 /** Install replay-mode `pm`, `mise`, and `goreleaser` shims for source-only release action tests. */
 export function installSourceReleaseShims(h: PremiseHarness): Promise<string> {
   return installCommandShims(h.outputDir, "shim-bin", {

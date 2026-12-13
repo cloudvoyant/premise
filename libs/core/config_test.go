@@ -367,3 +367,279 @@ func TestWorkspaceReleaseSettings(t *testing.T) {
 		})
 	})
 }
+
+func TestSchemaDefaultsAndCompatibility(t *testing.T) {
+	t.Run("when loading a minimal 0.3 manifest with omitted providers and kind", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, ManifestFilename)
+		content := "workspace:\n  name: minimal\n  schema-version: \"0.3\"\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it defaults providers and monorepo kind", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if loaded.Workspace.Kind != ProjectKindMonorepo {
+				t.Fatalf("kind = %q, want %q", loaded.Workspace.Kind, ProjectKindMonorepo)
+			}
+			if loaded.Workspace.Providers != DefaultProviders() {
+				t.Fatalf("providers = %+v, want %+v", loaded.Workspace.Providers, DefaultProviders())
+			}
+		})
+	})
+
+	t.Run("when loading a 0.3 template registry with omitted kind and no monorepo projects", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, ManifestFilename)
+		content := "workspace:\n  name: registry\n  schema-version: \"0.3\"\ntemplate_registry:\n  workspace_files: []\n  templates: []\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it defaults kind to template-registry", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if loaded.Workspace.Kind != ProjectKindTemplateRegistry {
+				t.Fatalf("kind = %q, want %q", loaded.Workspace.Kind, ProjectKindTemplateRegistry)
+			}
+		})
+	})
+
+	t.Run("when loading partial providers overrides", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, ManifestFilename)
+		content := "workspace:\n  name: partial\n  schema-version: \"0.3\"\n  providers:\n    ci: gitlab\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it preserves the override and defaults remaining providers", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			want := DefaultProviders()
+			want.CI = "gitlab"
+			if loaded.Workspace.Providers != want {
+				t.Fatalf("providers = %+v, want %+v", loaded.Workspace.Providers, want)
+			}
+		})
+	})
+
+	t.Run("when loading an unsupported schema version", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, ManifestFilename)
+		content := "workspace:\n  name: unsupported\n  schema-version: \"0.1\"\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := LoadManifest(path)
+
+		t.Run("it rejects the manifest", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "schema-version") {
+				t.Fatalf("error = %v, want schema-version error", err)
+			}
+		})
+	})
+
+	t.Run("when loading a legacy 0.2 manifest with answers, custom path, and named backends", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, ManifestFilename)
+		content := `workspace:
+  name: legacy
+  kind: monorepo
+  schema-version: "0.2"
+  providers:
+    ci: github
+    tools: mise
+    tasks: mise
+    infra: pulumi
+    versioning: svu
+  projects:
+    - name: api
+      template: cloudvoyant/premise:premise-app
+      version: 0.1.0
+      path: services/api
+      answers:
+        name: api
+        owner: platform
+  infra:
+    backend: primary
+    backends:
+      primary:
+        url: gs://legacy-state/api
+`
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it accepts legacy fields unchanged", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if len(loaded.Workspace.Projects) != 1 || loaded.Workspace.Projects[0].Path != "services/api" {
+				t.Fatalf("projects = %+v", loaded.Workspace.Projects)
+			}
+			if loaded.Workspace.Projects[0].Answers["owner"] != "platform" {
+				t.Fatalf("answers = %+v", loaded.Workspace.Projects[0].Answers)
+			}
+		})
+	})
+
+	t.Run("when loading a legacy 0.2 manifest with explicit projects and extra mise.toml dirs on disk", func(t *testing.T) {
+		root := t.TempDir()
+		for _, relative := range []string{"libs/declared", "apps/unregistered"} {
+			if err := os.MkdirAll(filepath.Join(root, relative), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, relative, "mise.toml"), []byte("[tasks.test]\nrun = 'true'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join(root, ManifestFilename)
+		content := `workspace:
+  name: legacy-explicit
+  kind: monorepo
+  schema-version: "0.2"
+  projects:
+    - name: declared
+      template: cloudvoyant/premise:premise-lib
+      path: libs/declared
+`
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it keeps the explicit 0.2 project list authoritative", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if len(loaded.Workspace.Projects) != 1 || loaded.Workspace.Projects[0].Name != "declared" {
+				t.Fatalf("projects = %#v, want only declared", loaded.Workspace.Projects)
+			}
+		})
+	})
+}
+
+func TestProjectAutoDiscoveryAndOverrides(t *testing.T) {
+	t.Run("when apps, libs, and e2e contain mise.toml", func(t *testing.T) {
+		root := t.TempDir()
+		for _, relative := range []string{"apps/web", "libs/shared", "e2e/smoke", "apps/empty-dir"} {
+			if err := os.MkdirAll(filepath.Join(root, relative), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, relative := range []string{"apps/web/mise.toml", "libs/shared/mise.toml", "e2e/smoke/mise.toml"} {
+			if err := os.WriteFile(filepath.Join(root, relative), []byte("[tasks.test]\nrun = 'true'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join(root, ManifestFilename)
+		if err := os.WriteFile(path, []byte("workspace:\n  name: discovered\n  schema-version: \"0.3\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+		hasMise, hasErr := HasProjectMiseConfigs(root)
+
+		t.Run("it auto-discovers apps, libs, and e2e projects", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			want := []Project{
+				{Name: "web", Path: "apps/web"},
+				{Name: "smoke", Path: "e2e/smoke"},
+				{Name: "shared", Path: "libs/shared"},
+			}
+			if !reflect.DeepEqual(loaded.Workspace.Projects, want) {
+				t.Fatalf("projects = %#v, want %#v", loaded.Workspace.Projects, want)
+			}
+		})
+
+		t.Run("it excludes e2e projects from publication targets", func(t *testing.T) {
+			targets := loaded.PublicationTargets()
+			if len(targets) != 2 || targets[0].Path != "apps/web" || targets[1].Path != "libs/shared" {
+				t.Fatalf("targets = %#v, want apps/web and libs/shared only", targets)
+			}
+		})
+
+		t.Run("it detects e2e mise configs in HasProjectMiseConfigs", func(t *testing.T) {
+			if hasErr != nil || !hasMise {
+				t.Fatalf("HasProjectMiseConfigs() = (%t, %v), want (true, nil)", hasMise, hasErr)
+			}
+			e2eOnly := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(e2eOnly, "e2e/smoke"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(e2eOnly, "e2e/smoke/mise.toml"), []byte("[tasks.test]\nrun = 'true'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := HasProjectMiseConfigs(e2eOnly)
+			if err != nil || !got {
+				t.Fatalf("e2e-only HasProjectMiseConfigs() = (%t, %v), want (true, nil)", got, err)
+			}
+		})
+	})
+
+	t.Run("when workspace.projects overrides an auto-discovered project", func(t *testing.T) {
+		root := t.TempDir()
+		for _, relative := range []string{"apps/web", "libs/shared"} {
+			if err := os.MkdirAll(filepath.Join(root, relative), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, relative, "mise.toml"), []byte("[tasks.test]\nrun = 'true'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join(root, ManifestFilename)
+		content := `workspace:
+  name: overrides
+  schema-version: "0.3"
+  projects:
+    - name: web
+      ci:
+        release_platforms:
+          - linux
+      package:
+        public: false
+        binary: web-cli
+`
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it merges overrides onto the discovered path without duplicating entries", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if len(loaded.Workspace.Projects) != 2 {
+				t.Fatalf("projects = %#v, want 2", loaded.Workspace.Projects)
+			}
+			web := loaded.Workspace.Projects[0]
+			if web.Name != "web" || web.Path != "apps/web" {
+				t.Fatalf("web = %#v", web)
+			}
+			if !reflect.DeepEqual(web.CI.ReleasePlatforms, []string{"linux"}) {
+				t.Fatalf("release_platforms = %#v", web.CI.ReleasePlatforms)
+			}
+			if web.Package == nil || web.Package.IsPublic() || web.Package.Binary != "web-cli" {
+				t.Fatalf("package = %#v", web.Package)
+			}
+		})
+	})
+}

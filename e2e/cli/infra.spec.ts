@@ -124,6 +124,43 @@ describe("premise infra", { tags: ["e2e", "cli", "infra", "pulumi"] }, () => {
           await h.writeManifest();
         },
       );
+
+      it(
+        "It infers gcp WIF auth from a direct gs:// backend when infra.providers is omitted",
+        { tags: ["smoke"] },
+        async () => {
+          // Arrange
+          const h = harness();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/minimal-03"), h.workspace);
+          const tokenFile = join(h.outputDir, "oidc-token");
+          const envFile = join(h.outputDir, "inferred-ci.env");
+          await writeFile(tokenFile, "eyJhbGciOiJSUzI1NiJ9.inferred-gcp-oidc.sig", {
+            mode: 0o600,
+          });
+          await writeFile(envFile, "", "utf8");
+
+          const env: Record<string, string | undefined> = {
+            GOOGLE_APPLICATION_CREDENTIALS: "",
+            CI_OIDC_TOKEN_FILE: tokenFile,
+            GCP_WORKLOAD_IDENTITY_PROVIDER:
+              "projects/547304404433/locations/global/workloadIdentityPools/github/providers/premise",
+            GCP_SERVICE_ACCOUNT: "premise-ci@cloudvoyant-premise.iam.gserviceaccount.com",
+          };
+          if (isReplayMode()) {
+            const shimBin = await installGcloudOidcReplayShim(h);
+            env.PATH = `${shimBin}:${process.env.PATH ?? ""}`;
+          }
+
+          // Act
+          await h.pm(["infra", "auth", "--ci", "--env-file", envFile], { env });
+
+          // Assert
+          const envContent = await readFile(envFile, "utf8");
+          expect(envContent).toContain("GOOGLE_APPLICATION_CREDENTIALS=");
+          expect(envContent).toContain("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=");
+          await h.writeManifest();
+        },
+      );
     });
 
     describe("When setting up", () => {

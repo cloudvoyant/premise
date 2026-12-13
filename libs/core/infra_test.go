@@ -107,6 +107,10 @@ func TestPreviewCleanupHandlesMissingStacksWithoutHidingBackendFailures(t *testi
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CI", "")
+			t.Setenv("GITHUB_ACTIONS", "")
+			t.Setenv("GITLAB_CI", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			t.Setenv("STACK_LIST", listing)
 			t.Setenv("LIST_STATUS", tc.status)
 			t.Setenv("DESTROY_LOG", log)
@@ -266,6 +270,131 @@ func TestInfrastructureScaffoldingAndPathResolution(t *testing.T) {
 			}
 			if sharedRes.Directory != filepath.Join(root, "infra/shared") || sharedRes.ProjectName != "app-shared" || sharedRes.Stack != "shared" {
 				t.Fatalf("shared resolution = %#v", sharedRes)
+			}
+		})
+	})
+}
+
+func TestInfrastructureAutoDetectionAndFlatBackends(t *testing.T) {
+	t.Run("when workspace.infra is omitted with infra/env and infra/shared Pulumi.yaml", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "auto-app")
+		writePulumiYAML(t, filepath.Join(root, "infra/shared"), "auto-app-shared")
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte("workspace:\n  name: auto-app\n  schema-version: \"0.3\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PULUMI_BACKEND_URL", "gs://auto-state/auto-app")
+
+		envRes, envErr := ResolveInfrastructure(root, InfraOptions{Environment: "dev"})
+		sharedRes, sharedErr := ResolveInfrastructure(root, InfraOptions{Environment: "shared"})
+		providers, provErr := infrastructureProviderNames(root)
+
+		t.Run("it resolves env and shared stacks from disk conventions", func(t *testing.T) {
+			if envErr != nil || sharedErr != nil {
+				t.Fatalf("ResolveInfrastructure errors = (%v, %v)", envErr, sharedErr)
+			}
+			if envRes.Directory != filepath.Join(root, "infra/env") || envRes.BackendURL != "gs://auto-state/auto-app" {
+				t.Fatalf("envRes = %#v", envRes)
+			}
+			if sharedRes.Directory != filepath.Join(root, "infra/shared") || sharedRes.ProjectName != "auto-app-shared" {
+				t.Fatalf("sharedRes = %#v", sharedRes)
+			}
+		})
+
+		t.Run("it infers gcp auth from PULUMI_BACKEND_URL", func(t *testing.T) {
+			if provErr != nil {
+				t.Fatal(provErr)
+			}
+			if len(providers) != 1 || providers[0] != "gcp" {
+				t.Fatalf("providers = %#v, want [gcp]", providers)
+			}
+		})
+	})
+
+	t.Run("when infra.backend and environment backends use direct URLs alongside legacy named backends", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "flat-app")
+		localState := filepath.Join(t.TempDir(), "state")
+		content := `workspace:
+  name: flat-app
+  schema-version: "0.3"
+  infra:
+    backend: gs://default-state/flat-app
+    backends:
+      legacy:
+        url: s3://legacy-bucket/flat-app
+    environments:
+      stage:
+        backend: file://` + localState + `
+      prod:
+        backend: legacy
+`
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		devRes, devErr := ResolveInfrastructure(root, InfraOptions{Environment: "dev"})
+		stageRes, stageErr := ResolveInfrastructure(root, InfraOptions{Environment: "stage"})
+		prodRes, prodErr := ResolveInfrastructure(root, InfraOptions{Environment: "prod"})
+
+		t.Run("it resolves direct workspace, direct environment, and legacy named backends", func(t *testing.T) {
+			if devErr != nil || stageErr != nil || prodErr != nil {
+				t.Fatalf("errors = (%v, %v, %v)", devErr, stageErr, prodErr)
+			}
+			if devRes.BackendURL != "gs://default-state/flat-app" || devRes.BackendName != "direct" {
+				t.Fatalf("devRes = %#v", devRes)
+			}
+			if stageRes.BackendURL != "file://"+localState || stageRes.BackendName != "direct" {
+				t.Fatalf("stageRes = %#v", stageRes)
+			}
+			if prodRes.BackendURL != "s3://legacy-bucket/flat-app" || prodRes.BackendName != "legacy" {
+				t.Fatalf("prodRes = %#v", prodRes)
+			}
+		})
+	})
+
+	t.Run("when gs:// backend is unioned with explicit infra.providers", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "union-app")
+		content := `workspace:
+  name: union-app
+  schema-version: "0.3"
+  infra:
+    providers:
+      - azure
+      - gcp
+    backend: gs://union-state/app
+`
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		providers, err := infrastructureProviderNames(root)
+
+		t.Run("it deduplicates gcp while preserving explicit providers", func(t *testing.T) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(providers) != 2 || providers[0] != "azure" || providers[1] != "gcp" {
+				t.Fatalf("providers = %#v, want [azure gcp]", providers)
+			}
+		})
+	})
+
+	t.Run("when CI environment lacks GCP credentials for an inferred gs:// backend", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "ci-gcp")
+		content := "workspace:\n  name: ci-gcp\n  schema-version: \"0.3\"\n  infra:\n    backend: gs://ci-state/app\n"
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+
+		err := EnsureInfrastructureEnvironment(root, true)
+
+		t.Run("it enforces GCP credentials", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "GOOGLE_APPLICATION_CREDENTIALS") {
+				t.Fatalf("error = %v, want missing GOOGLE_APPLICATION_CREDENTIALS", err)
 			}
 		})
 	})

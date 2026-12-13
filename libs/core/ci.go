@@ -127,14 +127,19 @@ func SelectCIProjects(root string, manifest Config, flow CIFlow) ([]CIPlatformPr
 			if _, err := TemplateDirectory(root, project.Path); err != nil {
 				return nil, fmt.Errorf("project %q: %w", project.Name, err)
 			}
+			slashPath := filepath.ToSlash(project.Path)
 			kind := ""
 			switch {
-			case strings.HasPrefix(project.Path, "apps/"):
+			case strings.HasPrefix(slashPath, "apps/"):
 				kind = "app"
-			case strings.HasPrefix(project.Path, "libs/"):
+			case strings.HasPrefix(slashPath, "libs/"):
 				kind = "lib"
+			case strings.HasPrefix(slashPath, "e2e/"):
+				kind = "e2e"
 			default:
-				return nil, fmt.Errorf("project %q must be inside apps/ or libs/", project.Name)
+				if manifest.Workspace.SchemaVersion != LegacySchemaVersion {
+					return nil, fmt.Errorf("project %q must be inside apps/, libs/, or e2e/", project.Name)
+				}
 			}
 			out = append(out, ciProject(project.Name, project.Path, kind, "workspace", project.CI, host))
 		}
@@ -220,11 +225,9 @@ func PlanCISchedule(ctx context.Context, root string, manifest Config, flow CIFl
 	hasGitHubRelease, hasPublishablePackages := findPublicationDestinations(root, manifest, plan.HasNative)
 	plan.HasGitHubRelease = hasGitHubRelease
 	plan.HasPublishablePackages = hasPublishablePackages
-	if manifest.Workspace.Deployment != nil {
-		plan.Migrations, err = PlanMigrations(root, manifest)
-		if err != nil {
-			return CISchedule{}, err
-		}
+	plan.Migrations, err = PlanMigrations(root, manifest)
+	if err != nil {
+		return CISchedule{}, err
 	}
 	return plan, nil
 }
@@ -324,7 +327,8 @@ func RunCIFlowWithOptions(ctx context.Context, root string, flow CIFlow, environ
 		return err
 	}
 	if environment != "" || flow == CIFlowOnDeploy {
-		if manifest.Workspace.Infra == nil {
+		hasEnv, hasShared := infrastructurePresence(root, manifest.Workspace.Infra)
+		if manifest.Workspace.Infra == nil && !hasEnv && !hasShared {
 			return errors.New("environment CI flows require workspace.infra")
 		}
 		if target == "shared" {
@@ -629,8 +633,20 @@ func runSelectedProject(ctx context.Context, root string, project CIPlatformProj
 			return err
 		}
 	}
-	for _, args := range [][]string{{"install"}, {"run", "build"}, {"run", "test"}, {"run", "format:check"}, {"run", "lint"}} {
-		if err := runner.Run(ctx, directory, nil, "mise", args...); err != nil {
+	if err := runner.Run(ctx, directory, nil, "mise", "install"); err != nil {
+		return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
+	}
+	for _, task := range []string{"build", "test", "format:check", "lint"} {
+		if project.Kind == "e2e" && task != "test" {
+			exists, err := runner.TaskExists(ctx, directory, task)
+			if err != nil {
+				return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
+			}
+			if !exists {
+				continue
+			}
+		}
+		if err := runner.Run(ctx, directory, nil, "mise", "run", task); err != nil {
 			return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
 		}
 	}
