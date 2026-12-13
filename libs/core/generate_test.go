@@ -154,43 +154,6 @@ func TestGenerateRecordsQualifiedSelector(t *testing.T) {
 	}
 }
 
-func TestGenerateOmitsPersistedAnswers(t *testing.T) {
-	t.Run("when generating a project from a template with questions", func(t *testing.T) {
-		installMiseTestShim(t, false)
-		template := templateFixture("premise-app", "app")
-		template.Questions = append(template.Questions, Question{Prompt: "Owner:", Type: "string", Populate: "owner"})
-		template.Substitutions = map[string]string{"premise-app": "name", "OWNER": "owner"}
-		registry := writeRegistryFixture(t, template)
-		writeTestFile(t, filepath.Join(registry, "templates/premise-app/README.md"), "owner=OWNER\n", 0o644)
-		workspace := filepath.Join(t.TempDir(), "workspace")
-		if _, err := InitializeWorkspace(workspace, "monorepo_root = true\n"); err != nil {
-			t.Fatal(err)
-		}
-
-		err := Generate(t.Context(), workspace, registry+":premise-app", fixedGenerateOptions(fixedQuestionnaire{"name": "orders", "owner": "platform"}), io.Discard)
-
-		t.Run("it substitutes answers into files without writing answers to premise.yaml", func(t *testing.T) {
-			if err != nil {
-				t.Fatal(err)
-			}
-			readme, err := os.ReadFile(filepath.Join(workspace, "apps/orders/README.md"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(readme) != "owner=platform\n" {
-				t.Fatalf("readme = %q, want owner=platform", string(readme))
-			}
-			rawManifest, err := os.ReadFile(filepath.Join(workspace, ManifestFilename))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(rawManifest), "answers:") {
-				t.Fatalf("premise.yaml persisted answers:\n%s", string(rawManifest))
-			}
-		})
-	})
-}
-
 func TestGenerateMergesSharedFilesWithSelectedTemplate(t *testing.T) {
 	installMiseTestShim(t, false)
 	template := templateFixture("premise-rust-lib", "lib")

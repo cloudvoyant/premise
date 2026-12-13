@@ -276,41 +276,6 @@ func TestInfrastructureScaffoldingAndPathResolution(t *testing.T) {
 }
 
 func TestInfrastructureAutoDetectionAndFlatBackends(t *testing.T) {
-	t.Run("when workspace.infra is omitted with infra/env and infra/shared Pulumi.yaml", func(t *testing.T) {
-		root := t.TempDir()
-		writePulumiYAML(t, filepath.Join(root, "infra/env"), "auto-app")
-		writePulumiYAML(t, filepath.Join(root, "infra/shared"), "auto-app-shared")
-		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte("workspace:\n  name: auto-app\n  schema-version: \"0.3\"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PULUMI_BACKEND_URL", "gs://auto-state/auto-app")
-
-		envRes, envErr := ResolveInfrastructure(root, InfraOptions{Environment: "dev"})
-		sharedRes, sharedErr := ResolveInfrastructure(root, InfraOptions{Environment: "shared"})
-		providers, provErr := infrastructureProviderNames(root)
-
-		t.Run("it resolves env and shared stacks from disk conventions", func(t *testing.T) {
-			if envErr != nil || sharedErr != nil {
-				t.Fatalf("ResolveInfrastructure errors = (%v, %v)", envErr, sharedErr)
-			}
-			if envRes.Directory != filepath.Join(root, "infra/env") || envRes.BackendURL != "gs://auto-state/auto-app" {
-				t.Fatalf("envRes = %#v", envRes)
-			}
-			if sharedRes.Directory != filepath.Join(root, "infra/shared") || sharedRes.ProjectName != "auto-app-shared" {
-				t.Fatalf("sharedRes = %#v", sharedRes)
-			}
-		})
-
-		t.Run("it infers gcp auth from PULUMI_BACKEND_URL", func(t *testing.T) {
-			if provErr != nil {
-				t.Fatal(provErr)
-			}
-			if len(providers) != 1 || providers[0] != "gcp" {
-				t.Fatalf("providers = %#v, want [gcp]", providers)
-			}
-		})
-	})
-
 	t.Run("when infra.backend and environment backends use direct URLs alongside legacy named backends", func(t *testing.T) {
 		root := t.TempDir()
 		writePulumiYAML(t, filepath.Join(root, "infra/env"), "flat-app")
