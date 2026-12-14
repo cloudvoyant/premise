@@ -791,6 +791,45 @@ describe("premise scaffolding", { tags: ["e2e", "cli", "scaffolding", "replay"] 
       });
     });
   });
+
+  describe("Given a workspace scaffolding an agnostic e2e suite from premise-e2e", () => {
+    describe("When generating e2e/web alongside apps/web and running pm e2e", () => {
+      const suite = useSuiteHarness("scaffolding_premise_e2e", import.meta.filename);
+      let suiteMise = "";
+      let e2eOutput = "";
+      let manifest = "";
+
+      beforeAll(async () => {
+        const h = suite();
+        await h.pm(["init"]);
+        await mkdir(join(h.workspace, "apps/web"), { recursive: true });
+        await writeFile(join(h.workspace, "apps/web/mise.toml"), "[tasks.test]\nrun = 'true'\n");
+        await h.pm(["generate", `${REPO_ROOT}:premise-e2e`, "--answer", "name=web"]);
+        suiteMise = await readFile(join(h.workspace, "e2e/web/mise.toml"), "utf8");
+        manifest = await readFile(join(h.workspace, "premise.yaml"), "utf8");
+        e2eOutput = (await h.pm(["e2e", "web", "local", "--playback"])).stdout;
+        await h.writeManifest();
+      });
+
+      it("It should scaffold e2e/web with install, build, test env/flags, and clean hooks", () => {
+        expect(suiteMise).toContain("[tasks.install]");
+        expect(suiteMise).toContain("[tasks.build]");
+        expect(suiteMise).toContain("[tasks.test]");
+        expect(suiteMise).toContain("--record");
+        expect(suiteMise).toContain("--playback");
+        expect(suiteMise).toContain("[tasks.clean]");
+        expect(manifest).toContain("path: e2e/web");
+        expect(manifest).not.toContain("answers:");
+      });
+
+      it("It should execute the scaffolded suite through pm e2e web", () => {
+        expect(e2eOutput).toContain("web: install");
+        expect(e2eOutput).toContain("web: build");
+        expect(e2eOutput).toContain("web: test env=local");
+        expect(e2eOutput).toContain("web: clean");
+      });
+    });
+  });
 });
 
 // Private helpers ------------------------------------------------------------

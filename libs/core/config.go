@@ -643,6 +643,8 @@ func KindDirectory(kind string) (string, error) {
 		return "apps", nil
 	case "lib":
 		return "libs", nil
+	case "e2e":
+		return "e2e", nil
 	default:
 		return "", fmt.Errorf("unsupported template kind %q", kind)
 	}
@@ -783,6 +785,7 @@ func effectiveWorkspaceKind(manifest Config) ProjectKind {
 
 func discoverWorkspaceProjects(root string) ([]Project, error) {
 	var projects []Project
+	seenNames := map[string]bool{}
 	for _, directory := range []string{"apps", "libs", "e2e"} {
 		entries, err := os.ReadDir(filepath.Join(root, directory))
 		if errors.Is(err, os.ErrNotExist) {
@@ -809,8 +812,13 @@ func discoverWorkspaceProjects(root string) ([]Project, error) {
 			if info.IsDir() {
 				continue
 			}
+			projectName := entry.Name()
+			if directory == "e2e" && seenNames[projectName] {
+				projectName = "e2e-" + projectName
+			}
+			seenNames[projectName] = true
 			projects = append(projects, Project{
-				Name: entry.Name(),
+				Name: projectName,
 				Path: directory + "/" + entry.Name(),
 			})
 		}
@@ -823,6 +831,7 @@ func discoverWorkspaceProjects(root string) ([]Project, error) {
 
 func mergeWorkspaceProjects(explicit, discovered []Project) []Project {
 	consumed := make([]bool, len(discovered))
+	explicitNames := make(map[string]bool, len(explicit))
 	merged := make([]Project, 0, len(explicit)+len(discovered))
 	for _, entry := range explicit {
 		if entry.Path != "" {
@@ -847,10 +856,14 @@ func mergeWorkspaceProjects(explicit, discovered []Project) []Project {
 				consumed[matchIndex] = true
 			}
 		}
+		explicitNames[entry.Name] = true
 		merged = append(merged, entry)
 	}
 	for i, candidate := range discovered {
 		if !consumed[i] {
+			if strings.HasPrefix(candidate.Path, "e2e/") && explicitNames[candidate.Name] && !strings.HasPrefix(candidate.Name, "e2e-") {
+				candidate.Name = "e2e-" + candidate.Name
+			}
 			merged = append(merged, candidate)
 		}
 	}

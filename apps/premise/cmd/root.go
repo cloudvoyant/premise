@@ -40,6 +40,7 @@ func init() {
 	rootCmd.AddCommand(
 		CICommand(),
 		DeployCommand(),
+		E2ECommand(),
 		MigrateCommand(),
 		GenerateCommand(),
 		InstallCommand(),

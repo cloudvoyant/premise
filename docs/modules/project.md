@@ -33,13 +33,13 @@ err := core.RunProjectTask(ctx, root, "billing", "test", stdin, stdout, stderr)
 | `Project` | Represent one entry in `workspace.projects` or an auto-discovered project. |
 | `ValidateProjectName(name)` | Validate a project identifier. |
 | `Config.AddProject(project)` | Register a project while enforcing unique names and paths. |
-| `KindDirectory(kind)` | Map `app` or `lib` to its conventional workspace directory. |
+| `KindDirectory(kind)` | Map `app`, `lib`, or `e2e` to its conventional workspace directory (`apps`, `libs`, or `e2e`). |
 | `RunProjectTask(ctx, root, project, task, ...)` | Resolve a discovered or declared project and execute one of its Mise tasks. |
 | `HasProjectMiseConfigs(root)` | Report whether `apps/*`, `libs/*`, or `e2e/*` contain project-level Mise configuration. |
 
 ## Implementation Details
 
-`Project` is part of the validated configuration model. `Config.Validate` requires a valid name and a normalized relative path inside the workspace, with unique names and paths across all resolved projects. In schema `0.3`, `template` is optional and `path` may be omitted on an explicit override when `name` matches an auto-discovered project. `pm generate` no longer persists questionnaire `answers` in `premise.yaml`, though legacy `0.2` manifests containing `answers` remain readable.
+`Project` is part of the validated configuration model. `Config.Validate` requires a valid name and a normalized relative path inside the workspace, with unique names and paths across all resolved projects. When `e2e/<name>` shares a folder name with `apps/<name>` or `libs/<name>`, Premise names the discovered suite `e2e-<name>` so both coexist without name collisions. In schema `0.3`, `template` is optional and `path` may be omitted on an explicit override when `name` matches an auto-discovered project. `pm generate` no longer persists questionnaire `answers` in `premise.yaml`, though legacy `0.2` manifests containing `answers` remain readable.
 
 `Config.AddProject` checks collisions, appends the record, sorts projects by path for deterministic YAML, and revalidates the complete manifest.
 

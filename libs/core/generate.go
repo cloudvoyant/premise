@@ -176,8 +176,17 @@ func Generate(ctx context.Context, cwd, selector string, options GenerateOptions
 		return err
 	}
 
+	projectName := name
+	if template.Kind == "e2e" {
+		for _, existing := range workspaceManifest.Workspace.Projects {
+			if existing.Name == projectName {
+				projectName = "e2e-" + projectName
+				break
+			}
+		}
+	}
 	project := Project{
-		Name:     name,
+		Name:     projectName,
 		Template: selector,
 		Version:  template.Version,
 		CI:       template.CI,

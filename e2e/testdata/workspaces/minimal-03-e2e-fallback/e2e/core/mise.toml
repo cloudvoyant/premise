@@ -1,0 +1,14 @@
+[tasks.install]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "e2e-core:install:${PM_ENV:-}" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks.test]
+shell = "bash -c"
+usage = '''
+arg "[environment]" default="local"
+flag "--smoke"
+'''
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then
+  echo "e2e-core:test:env=${usage_environment:-local}:smoke=${usage_smoke:-false}" >> "$PREMISE_TEST_EVENTS"
+fi
+'''

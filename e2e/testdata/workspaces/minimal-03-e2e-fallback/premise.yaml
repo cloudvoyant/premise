@@ -1,0 +1,5 @@
+workspace:
+  name: minimal-03-e2e-fallback
+  schema-version: "0.3"
+  infra:
+    backend: gs://example-state/e2e-fallback

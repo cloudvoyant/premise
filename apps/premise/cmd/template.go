@@ -24,7 +24,7 @@ func TemplateCommand() *cobra.Command {
 // TemplateInitCommand creates the init command.
 func TemplateInitCommand() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "init [app|lib]",
+		Use:   "init [app|lib|e2e]",
 		Short: "Initialize a live template",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

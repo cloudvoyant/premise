@@ -194,7 +194,7 @@ flowchart TD
 
 Existing environments migrate before the update. New environments apply first, then migrate. This first-apply path lets feature branches create previews from the same program without new code. If Pulumi creates the app itself, clients must account for it starting before that first migration. Applications without a `migrate` task do not run migrations.
 
-When `workspace.deployment` is omitted from `premise.yaml`, Premise automatically discovers standard `migrate`, `deploy`, `health`, `rollback`, and `e2e` Mise tasks defined on `apps/*` projects and root `mise.toml`. Explicit `workspace.deployment.applications[]` entries remain supported for custom task names, explicit migration groups, or `0.2` manifests:
+When `workspace.deployment` is omitted from `premise.yaml`, Premise automatically discovers standard `migrate`, `deploy`, `health`, `rollback`, and `e2e` Mise tasks defined on `apps/*` projects and root `mise.toml`. If an application does not define its own `e2e` task, Premise checks `e2e/<project>` and runs its standard `install -> build -> test <env> -> clean` chain (skipping optional `install`, `build`, or `clean` tasks when omitted). Explicit `workspace.deployment.applications[]` entries remain supported for custom task names, explicit migration groups, or `0.2` manifests:
 
 ```yaml
 workspace:
@@ -214,7 +214,11 @@ pm migrate --env stage
 pm infra plan --env stage
 pm infra apply --env stage --yes
 pm deploy --env stage --release COMMIT_SHA
+pm e2e web stage --playback --filter auth
+pm run web:e2e preview --branch feature/login --record
 ```
+
+Run a project's E2E stage directly with `pm e2e <project> [local|preview|dev|stage|prod] [flags...]` or `pm run <project>:e2e [env] [flags...]`. When `<env>` is omitted, it defaults to `local`. If the project defines `[tasks.e2e]`, Premise runs that hook with `<env>` and all forwarded flags (`--record`, `--playback`, `--live`, `--smoke`, `--extended`, `--filter`, etc.); otherwise Premise falls back to `e2e/<project>` and runs `install -> build -> test -- <env> [flags...] -> clean`. For non-`local` environments, Premise exports `PM_ENV`, `PM_BRANCH`, `PM_STACK`, `PULUMI_BACKEND_URL`, and `PM_INFRA_BACKEND` when infrastructure is configured, and `pm infra query --env preview` automatically reads `PM_BRANCH`.
 
 To run the equivalent sequence locally:
 
@@ -244,7 +248,8 @@ Infrastructure and migration failures stop the pipeline. They do not trigger app
 | `RunInfra` | Preview, apply, query, or destroy infrastructure through pinned Pulumi. |
 | `QueryInfrastructure` | Read a selected saved output or resource property. |
 | `PlanMigrations` / `RunMigrations` | Discover optional tasks and run independent groups. |
-| `RunApplicationDeployment` | Deploy and check applications, with client rollback on failure. |
+| `RunApplicationDeployment` | Deploy and check applications, run post-health E2E hooks or `e2e/<app>` chains, and trigger client rollback on deploy/health failure. |
+| `RunE2E` | Run a project's `e2e` hook or `e2e/<project>` fallback chain against `local`, `preview`, `dev`, `stage`, or `prod`. |
 
 The Pulumi process boundary lives in `libs/core/extensions/pulumix.go`. Infrastructure operations, setup, and queries live in `libs/core/infra.go`. Application deployment and rollback task execution live in `libs/core/deploy.go`. Provider authentication, CI output adapters, and storage operations live under `libs/core/providers`.
 

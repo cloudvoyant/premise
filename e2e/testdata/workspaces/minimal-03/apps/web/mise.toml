@@ -38,8 +38,19 @@ if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:rollback:${usage_environmen
 '''
 
 [tasks.e2e]
-usage = 'arg "<environment>"'
+usage = '''
+arg "[environment]" default="local"
+flag "--record"
+flag "--playback"
+flag "--filter <pattern>"
+'''
 run = '''
-if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:e2e:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then
+  line="web:e2e:${usage_environment:-local}"
+  if [ "${usage_record:-false}" = "true" ]; then line="${line}:record"; fi
+  if [ "${usage_playback:-false}" = "true" ]; then line="${line}:playback"; fi
+  if [ -n "${usage_filter:-}" ]; then line="${line}:filter=${usage_filter}"; fi
+  echo "$line" >> "$PREMISE_TEST_EVENTS"
+fi
 [ "${PREMISE_TEST_FAIL_TASK:-}" != "e2e" ]
 '''

@@ -84,6 +84,20 @@ func RenderTemplateMise(kind string) (string, error) {
 	for _, task := range tasks {
 		fmt.Fprintf(&content, "[tasks.%q]\n", task)
 		fmt.Fprintf(&content, "description = %q\n", "Run the "+task+" contract")
+		if kind == "e2e" && task == "test" {
+			content.WriteString("shell = \"bash -c\"\n")
+			content.WriteString("usage = '''\n")
+			content.WriteString("arg \"[environment]\" default=\"local\" help=\"Target environment: local, preview, dev, stage, or prod\"\n")
+			content.WriteString("flag \"--record\" help=\"Record provider cassettes\"\n")
+			content.WriteString("flag \"--playback\" help=\"Replay recorded provider cassettes\"\n")
+			content.WriteString("flag \"--live\" help=\"Run live against real providers\"\n")
+			content.WriteString("flag \"--smoke\" help=\"Run smoke subset only\"\n")
+			content.WriteString("flag \"--extended\" help=\"Include extended test suites\"\n")
+			content.WriteString("flag \"--filter <pattern>\" help=\"Filter tests by pattern\"\n")
+			content.WriteString("'''\n")
+			fmt.Fprintf(&content, "run = 'echo \"%s: test env=${usage_environment:-local}\"'\n\n", name)
+			continue
+		}
 		fmt.Fprintf(&content, "run = %q\n\n", "echo \""+name+": "+task+"\"")
 	}
 	return content.String(), nil
@@ -368,10 +382,14 @@ func inside(root, path string) bool {
 }
 
 func kindLabel(kind string) string {
-	if kind == "app" {
+	switch kind {
+	case "app":
 		return "App"
+	case "e2e":
+		return "E2E suite"
+	default:
+		return "Library"
 	}
-	return "Library"
 }
 
 func generatedScaffoldEntry(name string) bool {

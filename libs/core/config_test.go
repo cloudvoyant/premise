@@ -556,4 +556,51 @@ func TestProjectAutoDiscoveryAndOverrides(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("when both apps/web and e2e/web contain mise.toml", func(t *testing.T) {
+		root := t.TempDir()
+		for _, relative := range []string{"apps/web", "e2e/web"} {
+			if err := os.MkdirAll(filepath.Join(root, relative), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, relative, "mise.toml"), []byte("[tasks.test]\nrun = 'true'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join(root, ManifestFilename)
+		if err := os.WriteFile(path, []byte("workspace:\n  name: same-name-e2e\n  schema-version: \"0.3\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it avoids project name collisions by naming the e2e suite e2e-web", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			got := make([]string, 0, len(loaded.Workspace.Projects))
+			for _, project := range loaded.Workspace.Projects {
+				got = append(got, project.Name+":"+project.Path)
+			}
+			want := []string{"web:apps/web", "e2e-web:e2e/web"}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("projects = %#v, want %#v", got, want)
+			}
+		})
+
+		t.Run("it supports e2e as a template kind and contract", func(t *testing.T) {
+			dir, dirErr := KindDirectory("e2e")
+			if dirErr != nil || dir != "e2e" {
+				t.Fatalf("KindDirectory(e2e) = (%q, %v), want (e2e, nil)", dir, dirErr)
+			}
+			tasks, taskErr := ContractTasks("e2e")
+			if taskErr != nil {
+				t.Fatalf("ContractTasks(e2e) error = %v", taskErr)
+			}
+			wantTasks := []string{"install", "build", "test", "clean", "lint", "lint:fix", "format", "format:check"}
+			if !reflect.DeepEqual(tasks, wantTasks) {
+				t.Fatalf("ContractTasks(e2e) = %#v, want %#v", tasks, wantTasks)
+			}
+		})
+	})
 }

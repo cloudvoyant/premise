@@ -12,7 +12,7 @@ The task module provides the Mise-backed execution boundary for workspace tasks,
 | --- | --- |
 | `RunRootTask(ctx, root, task, ...)` | Run one named task from the workspace root. |
 | `RunProjectTask(ctx, root, project, task, ...)` | Resolve a registered project and run one task from its directory. |
-| `ContractTasks(kind)` | Return required lifecycle task names for an app or library. |
+| `ContractTasks(kind)` | Return required lifecycle task names for an app, library, or `e2e` suite. |
 | `MiseTaskRunner.Run(ctx, directory, additions, arguments...)` | Run a sanitized Mise command for a package-manager backend. |
 | `MiseTaskRunner.TaskExists(ctx, directory, task)` | Check whether a Mise task selector resolves. |
 | `ExtractMiseConfig(label, data)` | Parse a typed Mise configuration. |

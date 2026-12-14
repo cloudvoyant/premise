@@ -363,6 +363,22 @@ func TestInfrastructureAutoDetectionAndFlatBackends(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("when preview branch is supplied through PM_BRANCH", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv("PM_BRANCH", "feature/from-env")
+
+		resolved, err := ResolveInfraOptions(t.Context(), root, InfraOptions{Environment: "preview"})
+
+		t.Run("it uses PM_BRANCH without requiring git branch lookup", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("ResolveInfraOptions() error = %v", err)
+			}
+			if resolved.Branch != "feature/from-env" {
+				t.Fatalf("Branch = %q, want feature/from-env", resolved.Branch)
+			}
+		})
+	})
 }
 
 // Private helpers ------------------------------------------------------------

@@ -168,6 +168,7 @@ describe("premise on-deploy", { tags: ["e2e", "cli", "ci", "on-deploy"] }, () =>
       let healthFailEvents = "";
       let e2eFailCode: number | null = 0;
       let e2eFailEvents = "";
+      let customHookEvents = "";
 
       beforeAll(async () => {
         const h = suite();
@@ -200,6 +201,15 @@ describe("premise on-deploy", { tags: ["e2e", "cli", "ci", "on-deploy"] }, () =>
         });
         e2eFailCode = e2eFail.code;
         e2eFailEvents = await readFile(e2eFile, "utf8");
+
+        const customFile = join(h.outputDir, "events-custom-e2e.log");
+        await h.pm(["e2e", "web", "local", "--record"], {
+          env: { ...baseEnv, PREMISE_TEST_EVENTS: customFile },
+        });
+        await h.pm(["run", "web:e2e", "dev", "--playback", "--filter", "auth"], {
+          env: { ...baseEnv, PREMISE_TEST_EVENTS: customFile },
+        });
+        customHookEvents = await readFile(customFile, "utf8");
         await h.writeManifest();
       });
 
@@ -231,8 +241,126 @@ describe("premise on-deploy", { tags: ["e2e", "cli", "ci", "on-deploy"] }, () =>
         expect(e2eFailEvents).toContain("web:e2e:dev");
         expect(e2eFailEvents).not.toContain("web:rollback:dev");
       });
+
+      it("It should forward environment and flags to a project custom e2e hook via pm e2e and pm run", () => {
+        expect(customHookEvents).toContain("web:e2e:local:record");
+        expect(customHookEvents).toContain("web:e2e:dev:playback:filter=auth");
+      });
     });
   });
+
+  describe(
+    "Given a minimal 0.3 workspace where projects rely on e2e/<project> fallback suites",
+    { tags: ["replay"] },
+    () => {
+      describe("When running pm e2e, pm run <project>:e2e, and pm deploy", () => {
+        const suite = useSuiteHarness("on_deploy_minimal_03_e2e_fallback", import.meta.filename, {
+          env: { PM_RELEASE: "A" },
+        });
+        let localWebEvents = "";
+        let previewWebEvents = "";
+        let libCoreEvents = "";
+        let deployEvents = "";
+        let deployE2EFailCode: number | null = 0;
+        let deployE2EFailEvents = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(
+            join(TESTDATA_ROOT, "workspaces/minimal-03-e2e-fallback"),
+            h.workspace,
+          );
+          await h.initGit("chore: initial e2e fallback workspace", "v1.0.0");
+          const shimBin = await installPulumiReplayShim(h);
+          const credFile = join(h.outputDir, "gcp-adc.json");
+          await writeFile(credFile, '{"type":"authorized_user"}\n', { mode: 0o600 });
+          const baseEnv = {
+            PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+            GOOGLE_APPLICATION_CREDENTIALS: credFile,
+          };
+
+          const localWebFile = join(h.outputDir, "events-local-web.log");
+          await h.pm(["e2e", "web", "local", "--record", "--filter", "auth"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: localWebFile },
+          });
+          localWebEvents = await readFile(localWebFile, "utf8");
+
+          const previewWebFile = join(h.outputDir, "events-preview-web.log");
+          await h.pm(["run", "web:e2e", "preview", "--branch", "feature/login", "--playback"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: previewWebFile },
+          });
+          previewWebEvents = await readFile(previewWebFile, "utf8");
+
+          const libCoreFile = join(h.outputDir, "events-lib-core.log");
+          await h.pm(["e2e", "core", "--smoke"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: libCoreFile },
+          });
+          libCoreEvents = await readFile(libCoreFile, "utf8");
+
+          const deployFile = join(h.outputDir, "events-deploy.log");
+          await h.pm(["deploy", "--env", "dev"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: deployFile },
+          });
+          deployEvents = await readFile(deployFile, "utf8");
+
+          const failFile = join(h.outputDir, "events-deploy-e2e-fail.log");
+          const failed = await h.pmFail(["deploy", "--env", "dev"], {
+            env: { ...baseEnv, PREMISE_TEST_EVENTS: failFile, PREMISE_TEST_FAIL_TASK: "e2e" },
+          });
+          deployE2EFailCode = failed.code;
+          deployE2EFailEvents = await readFile(failFile, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should run install, build, test, and clean in order with forwarded flags for pm e2e", () => {
+          const lines = localWebEvents.trim().split("\n");
+          expect(lines[0]).toBe("e2e-web:install:local");
+          expect(lines[1]).toBe("e2e-web:build:local");
+          expect(lines[2]).toContain(
+            "e2e-web:test:env=local:pm_env=local:branch=:stack=:backend=:record=true:playback=false:filter=auth",
+          );
+          expect(lines[3]).toBe("e2e-web:clean:local");
+        });
+
+        it("It should resolve remote preview infra context and flags through pm run <project>:e2e", () => {
+          const lines = previewWebEvents.trim().split("\n");
+          expect(lines[0]).toBe("e2e-web:install:preview");
+          expect(lines[1]).toBe("e2e-web:build:preview");
+          expect(lines[2]).toContain(
+            "e2e-web:test:env=preview:pm_env=preview:branch=feature/login:",
+          );
+          expect(lines[2]).toContain("stack=preview-login-");
+          expect(lines[2]).toContain(
+            "backend=gs://example-state/e2e-fallback:record=false:playback=true:",
+          );
+          expect(lines[3]).toBe("e2e-web:clean:preview");
+        });
+
+        it("It should default env to local and skip optional build and clean tasks for libs", () => {
+          expect(libCoreEvents.trim().split("\n")).toEqual([
+            "e2e-core:install:local",
+            "e2e-core:test:env=local:smoke=true",
+          ]);
+        });
+
+        it("It should fall back to e2e/<app> after health in pm deploy and stop without rollback on failure", () => {
+          const lines = deployEvents.trim().split("\n");
+          expect(lines).toEqual([
+            "web:deploy:dev",
+            "web:health:dev",
+            "e2e-web:install:dev",
+            "e2e-web:build:dev",
+            "e2e-web:test:env=dev:pm_env=dev:branch=:stack=dev:backend=gs://example-state/e2e-fallback:record=false:playback=false:filter=",
+            "e2e-web:clean:dev",
+          ]);
+          expect(deployE2EFailCode).not.toBe(0);
+          expect(deployE2EFailEvents).toContain("web:health:dev");
+          expect(deployE2EFailEvents).toContain("e2e-web:test:env=dev");
+          expect(deployE2EFailEvents).not.toContain("web:rollback:dev");
+        });
+      });
+    },
+  );
 
   describe(
     "Given a minimal 0.3 workspace with root mise.toml hooks and omitted workspace.infra",

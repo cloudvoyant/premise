@@ -47,11 +47,15 @@ func ResolveInfraOptions(ctx context.Context, root string, options InfraOptions)
 		options.Backend = os.Getenv("PM_INFRA_BACKEND")
 	}
 	if options.Environment == "preview" && options.Branch == "" {
-		branch, err := extensions.CurrentFeatureBranch(ctx, root)
-		if err != nil {
-			return options, err
+		if branch := strings.TrimSpace(os.Getenv("PM_BRANCH")); branch != "" {
+			options.Branch = branch
+		} else {
+			branch, err := extensions.CurrentFeatureBranch(ctx, root)
+			if err != nil {
+				return options, err
+			}
+			options.Branch = branch
 		}
-		options.Branch = branch
 	}
 	return options, nil
 }
