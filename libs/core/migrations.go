@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -19,64 +18,57 @@ type MigrationGroup struct {
 
 // Public API -----------------------------------------------------------------
 
-// PlanMigrations discovers application-owned migrate tasks without running them.
+// PlanMigrations discovers application-owned and root migrate tasks without running them.
 // Explicit groups serialize applications that share migration history.
 func PlanMigrations(root string, manifest Config) ([]MigrationGroup, error) {
-	deployment := manifest.Workspace.Deployment
-	if deployment == nil {
-		return []MigrationGroup{}, nil
+	targets, err := resolveDeploymentTargets(root, manifest)
+	if err != nil {
+		return nil, err
 	}
 	migrating := map[string]bool{}
-	for _, app := range deployment.Applications {
-		for _, project := range manifest.Workspace.Projects {
-			if project.Name != app.Project {
-				continue
-			}
-			directory, err := TemplateDirectory(root, project.Path)
-			if err != nil {
-				return nil, err
-			}
-			data, err := os.ReadFile(filepath.Join(directory, "mise.toml"))
-			if err != nil {
-				return nil, fmt.Errorf("inspect %s migration task: %w", app.Project, err)
-			}
-			configuration, err := ExtractMiseConfig(project.Name, data)
-			if err != nil {
-				return nil, err
-			}
-			_, migrating[project.Name] = configuration.Tasks["migrate"]
+	for _, target := range targets {
+		if target.Migrate != "" {
+			migrating[target.Name] = true
 		}
 	}
 	groups := []MigrationGroup{}
 	assigned := map[string]bool{}
 	names := map[string]bool{}
-	var declared []string
-	for name := range deployment.MigrationGroups {
-		declared = append(declared, name)
-	}
-	sort.Strings(declared)
-	for _, name := range declared {
-		projects := deployment.MigrationGroups[name]
-		for _, project := range projects {
-			if !migrating[project] {
-				return nil, fmt.Errorf("migration group %s includes %s, which has no application migrate task", name, project)
-			}
-			if assigned[project] {
-				return nil, fmt.Errorf("application %s appears in multiple migration groups", project)
-			}
-			assigned[project] = true
+	if manifest.Workspace.Deployment != nil {
+		var declared []string
+		for name := range manifest.Workspace.Deployment.MigrationGroups {
+			declared = append(declared, name)
 		}
-		names[name] = true
-		groups = append(groups, MigrationGroup{Name: name, Projects: projects})
+		sort.Strings(declared)
+		for _, name := range declared {
+			projects := manifest.Workspace.Deployment.MigrationGroups[name]
+			for _, project := range projects {
+				if !migrating[project] {
+					return nil, fmt.Errorf("migration group %s includes %s, which has no application migrate task", name, project)
+				}
+				if assigned[project] {
+					return nil, fmt.Errorf("application %s appears in multiple migration groups", project)
+				}
+				assigned[project] = true
+			}
+			names[name] = true
+			groups = append(groups, MigrationGroup{
+				Name:     name,
+				Projects: projects,
+			})
+		}
 	}
-	for _, app := range deployment.Applications {
-		if !migrating[app.Project] || assigned[app.Project] {
+	for _, target := range targets {
+		if !migrating[target.Name] || assigned[target.Name] {
 			continue
 		}
-		if names[app.Project] {
-			return nil, fmt.Errorf("migration group %s conflicts with an independent application job; rename the group", app.Project)
+		if names[target.Name] {
+			return nil, fmt.Errorf("migration group %s conflicts with an independent application job; rename the group", target.Name)
 		}
-		groups = append(groups, MigrationGroup{Name: app.Project, Projects: []string{app.Project}})
+		groups = append(groups, MigrationGroup{
+			Name:     target.Name,
+			Projects: []string{target.Name},
+		})
 	}
 	return groups, nil
 }
@@ -84,9 +76,17 @@ func PlanMigrations(root string, manifest Config) ([]MigrationGroup, error) {
 // RunMigrations runs optional application tasks concurrently across independent groups.
 // Tasks within an explicitly shared group run in order. All workers stop before return.
 func RunMigrations(ctx context.Context, root string, options InfraOptions, group string, stdout, stderr io.Writer) error {
-	manifest, err := LoadManifest(root + "/" + ManifestFilename)
+	manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
 	if err != nil {
 		return err
+	}
+	targets, err := resolveDeploymentTargets(root, manifest)
+	if err != nil {
+		return err
+	}
+	targetByName := make(map[string]deploymentTarget, len(targets))
+	for _, target := range targets {
+		targetByName[target.Name] = target
 	}
 	groups, err := PlanMigrations(root, manifest)
 	if err != nil {
@@ -95,14 +95,14 @@ func RunMigrations(ctx context.Context, root string, options InfraOptions, group
 	stdout, stderr = synchronizedMigrationWriters(stdout, stderr)
 	runner := infraCommandRunner{stdout: stdout, stderr: stderr}
 	environment := map[string]string{"PM_ENV": options.Environment, "PM_BRANCH": options.Branch}
-	if manifest.Workspace.Infra != nil {
+	hasEnv, hasShared := infrastructurePresence(root, manifest.Workspace.Infra)
+	if manifest.Workspace.Infra != nil || hasEnv || hasShared {
 		destination, err := ResolveInfrastructure(root, options)
 		if err != nil {
 			return err
 		}
 		environment["PM_STACK"], environment["PULUMI_BACKEND_URL"] = destination.Stack, destination.BackendURL
 		environment["PM_INFRA_BACKEND"] = options.Backend
-
 	}
 	var workers sync.WaitGroup
 	var failures []error
@@ -117,7 +117,8 @@ func RunMigrations(ctx context.Context, root string, options InfraOptions, group
 		go func(selected MigrationGroup) {
 			defer workers.Done()
 			for _, project := range selected.Projects {
-				err := runDeploymentTask(ctx, root, manifest, taskReference{Project: project, Task: "migrate"}, environment, runner, DeployOptions{InfraOptions: options})
+				target := targetByName[project]
+				err := runDeploymentTargetTask(ctx, root, target, target.Migrate, environment, runner, DeployOptions{InfraOptions: options})
 				if err != nil {
 					mutex.Lock()
 					failures = append(failures, err)

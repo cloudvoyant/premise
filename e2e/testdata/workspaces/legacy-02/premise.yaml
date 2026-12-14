@@ -1,0 +1,44 @@
+workspace:
+  name: legacy-02
+  kind: monorepo
+  schema-version: "0.2"
+  providers:
+    ci: github
+    tools: mise
+    tasks: mise
+    infra: pulumi
+    versioning: svu
+  projects:
+    - name: web
+      template: cloudvoyant/premise:premise-app
+      version: 0.1.0
+      path: apps/web
+      answers:
+        name: web
+        owner: legacy-team
+    - name: shared
+      template: cloudvoyant/premise:premise-lib
+      version: 0.1.0
+      path: libs/shared
+      answers:
+        name: shared
+  infra:
+    directory: infra/env
+    shared_directory: infra/shared
+    backend: primary
+    backends:
+      primary:
+        url: gs://legacy-state/primary
+      local:
+        url: file:///tmp/premise-legacy-local
+        allow_local: true
+    environments:
+      dev: {}
+      stage:
+        backend: local
+  deployment:
+    applications:
+      - project: web
+        deploy: deploy
+        health: health
+        rollback: rollback

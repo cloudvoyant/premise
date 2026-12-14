@@ -27,14 +27,31 @@ func RunCommand() *cobra.Command {
 				if project == "" || task == "" {
 					return fmt.Errorf("invalid project task %q: expected project:task", selector)
 				}
-				err := core.RunProjectTask(cmd.Context(), root, project, task, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), taskArguments...)
-				if !errors.Is(err, core.ErrProjectNotFound) {
-					return err
+				if task == "e2e" {
+					e2eArgs := taskArguments
+					if len(e2eArgs) > 0 && e2eArgs[0] == "--" {
+						e2eArgs = e2eArgs[1:]
+					}
+					parsed, _, err := parseE2ECommandArgs(e2eArgs, false)
+					if err != nil {
+						return err
+					}
+					parsed.Project = project
+					err = core.RunE2E(cmd.Context(), root, parsed, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+					if !errors.Is(err, core.ErrProjectNotFound) {
+						return err
+					}
+				} else {
+					err := core.RunProjectTask(cmd.Context(), root, project, task, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), taskArguments...)
+					if !errors.Is(err, core.ErrProjectNotFound) {
+						return err
+					}
 				}
 			}
 			return core.RunRootTask(cmd.Context(), root, selector, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), taskArguments...)
 		},
 	}
+	command.Flags().SetInterspersed(false)
 
 	return command
 }

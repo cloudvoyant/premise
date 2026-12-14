@@ -627,6 +627,10 @@ func TestCIPlanAndSharedOnMergeFlows(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CI", "")
+			t.Setenv("GITHUB_ACTIONS", "")
+			t.Setenv("GITLAB_CI", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			t.Setenv("PULUMI_LOG", logFile)
 
 			// Act.
@@ -675,6 +679,10 @@ func TestCIPlanAndSharedOnMergeFlows(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CI", "")
+			t.Setenv("GITHUB_ACTIONS", "")
+			t.Setenv("GITLAB_CI", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			t.Setenv("PULUMI_LOG", logFile)
 
 			// Act.

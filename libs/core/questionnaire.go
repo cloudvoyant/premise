@@ -75,7 +75,7 @@ func AskTemplateKind() (string, error) {
 	var kind string
 	err := huh.NewSelect[string]().
 		Title("Template kind:").
-		Options(huh.NewOptions("app", "lib")...).
+		Options(huh.NewOptions("app", "lib", "e2e")...).
 		Value(&kind).
 		Run()
 	if err != nil {

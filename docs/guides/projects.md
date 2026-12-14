@@ -22,7 +22,7 @@ pm g :premise-tanstack-start-app
 pm install
 ```
 
-Answer the template questions to name your app. Premise records the project in `premise.yaml` and places its files under `apps/`. Library templates use `libs/`.
+Answer the template questions to name your app. Premise places application files under `apps/` and library files under `libs/`, and records template provenance in `premise.yaml` without storing questionnaire answers. In schema `0.3`, projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*` are also auto-discovered even without manual `premise.yaml` entries.
 
 Choose a registry or a specific template:
 
@@ -41,10 +41,12 @@ For an app named `web`, run:
 ```sh
 pm run web:dev
 pm run web:test
+pm e2e web local --playback
+pm run web:e2e preview --record
 pm run build
 ```
 
-The last command runs the root `build` task. Tasks live in each project's `mise.toml`. Arguments after the task name pass through to Mise.
+The last command runs the root `build` task. Tasks live in each project's `mise.toml`. Arguments and flags after the task name pass through to Mise. `pm e2e <project> [local|preview|dev|stage|prod] [flags...]` (and `pm run <project>:e2e ...`) run the project's `e2e` hook if defined, or fall back to `e2e/<project>` (`install -> build -> test <env> [flags...] -> clean`). Scaffold an agnostic E2E suite with `pm g :premise-e2e`.
 
 Run a task across the workspace:
 
@@ -60,6 +62,7 @@ Create a registry and test its templates:
 ```sh
 pm init --kind template-registry
 pm template init app
+pm template init e2e
 pm template ls
 pm template test
 ```

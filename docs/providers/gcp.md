@@ -2,7 +2,7 @@
 
 ## Tools
 
-Declare GCP authentication separately from Pulumi resources:
+When any configured backend URL (`workspace.infra.backend`, `workspace.infra.backends.*.url`, `workspace.infra.environments.*.backend`, or `PULUMI_BACKEND_URL` when infrastructure exists) uses `gs://`, Premise automatically infers GCP authentication. You can also declare GCP authentication explicitly (unioned with inferred providers):
 
 ```yaml
 workspace:

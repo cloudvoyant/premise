@@ -47,11 +47,15 @@ func ResolveInfraOptions(ctx context.Context, root string, options InfraOptions)
 		options.Backend = os.Getenv("PM_INFRA_BACKEND")
 	}
 	if options.Environment == "preview" && options.Branch == "" {
-		branch, err := extensions.CurrentFeatureBranch(ctx, root)
-		if err != nil {
-			return options, err
+		if branch := strings.TrimSpace(os.Getenv("PM_BRANCH")); branch != "" {
+			options.Branch = branch
+		} else {
+			branch, err := extensions.CurrentFeatureBranch(ctx, root)
+			if err != nil {
+				return options, err
+			}
+			options.Branch = branch
 		}
-		options.Branch = branch
 	}
 	return options, nil
 }
@@ -68,28 +72,16 @@ func ResolveInfrastructure(root string, options InfraOptions) (InfraResolution, 
 	}
 	infra := manifest.Workspace.Infra
 	if infra == nil {
-		return InfraResolution{}, fmt.Errorf("workspace.infra is not configured; initialize client infrastructure with pm init --infra")
+		hasEnv, hasShared := infrastructurePresence(root, nil)
+		if !hasEnv && !hasShared {
+			return InfraResolution{}, fmt.Errorf("workspace.infra is not configured; initialize client infrastructure with pm init --infra")
+		}
+		infra = &Infrastructure{}
 	}
 	env := options.Environment
 	settings := infra.Environments[env]
-	name := options.Backend
-	if name == "" {
-		name = settings.Backend
-	}
-	if name == "" {
-		name = infra.Backend
-	}
-	backend, ok := infra.Backends[name]
-	if name == "" {
-		name = "environment"
-		backend.URL = os.Getenv("PULUMI_BACKEND_URL")
-		if backend.URL == "" {
-			return InfraResolution{}, fmt.Errorf("set PULUMI_BACKEND_URL or declare a named infrastructure backend")
-		}
-	} else if !ok {
-		return InfraResolution{}, fmt.Errorf("backend %q is not declared", name)
-	}
-	if err := validateBackend(backend); err != nil {
+	name, backendURL, err := resolveInfraBackend(infra, settings, options.Backend)
+	if err != nil {
 		return InfraResolution{}, err
 	}
 	relative := infra.Directory
@@ -122,7 +114,7 @@ func ResolveInfrastructure(root string, options InfraOptions) (InfraResolution, 
 		ProjectName: project.Name,
 		Stack:       stack,
 		BackendName: name,
-		BackendURL:  backend.URL,
+		BackendURL:  backendURL,
 		Directory:   directory,
 		Config:      environmentProgramConfig(settings.Config, options, stack),
 	}, nil
@@ -504,6 +496,10 @@ func SetupInfrastructure(ctx context.Context, root string, scaffold WorkspaceSca
 	if manifest.Workspace.Kind != ProjectKindMonorepo {
 		return fmt.Errorf("infrastructure setup requires a monorepo workspace")
 	}
+	rawManifest, err := loadRawManifest(manifestPath)
+	if err != nil {
+		return err
+	}
 	envDirectory := defaultInfraDirectory
 	sharedDirectory := defaultSharedInfraDirectory
 	if manifest.Workspace.Infra != nil {
@@ -553,15 +549,15 @@ func SetupInfrastructure(ctx context.Context, root string, scaffold WorkspaceSca
 	if err := stageInfrastructurePrograms(ctx, root, stage, envDirectory, sharedDirectory, setup, stdin, stdout, stderr); err != nil {
 		return err
 	}
-	if manifest.Workspace.Infra == nil {
-		manifest.Workspace.Infra = &Infrastructure{
+	if rawManifest.Workspace.Infra == nil {
+		rawManifest.Workspace.Infra = &Infrastructure{
 			Directory:       envDirectory,
 			SharedDirectory: sharedDirectory,
 			Environments: map[string]InfraEnvironment{
 				"shared": {}, "dev": {}, "stage": {}, "prod": {}, "preview": {},
 			},
 		}
-		if err := SaveManifest(filepath.Join(stage, ManifestFilename), manifest); err != nil {
+		if err := SaveManifest(filepath.Join(stage, ManifestFilename), rawManifest); err != nil {
 			return err
 		}
 	}
@@ -684,15 +680,110 @@ func prepareInfrastructure(ctx context.Context, destination InfraResolution, run
 	return executeInfra(ctx, runner, destination, "init", true, environment)
 }
 
+func resolveInfraBackend(infra *Infrastructure, settings InfraEnvironment, override string) (string, string, error) {
+	selected := override
+	if selected == "" {
+		selected = settings.Backend
+	}
+	if selected == "" && infra != nil {
+		selected = infra.Backend
+	}
+	if selected == "" {
+		envURL := os.Getenv("PULUMI_BACKEND_URL")
+		if envURL == "" {
+			return "", "", fmt.Errorf("set PULUMI_BACKEND_URL or declare an infrastructure backend")
+		}
+		direct := InfraBackend{
+			URL:        envURL,
+			AllowLocal: true,
+		}
+		if err := validateBackend(direct); err != nil {
+			return "", "", err
+		}
+		return "environment", envURL, nil
+	}
+	if isDirectBackendURL(selected) {
+		direct := InfraBackend{
+			URL:        selected,
+			AllowLocal: true,
+		}
+		if err := validateBackend(direct); err != nil {
+			return "", "", err
+		}
+		return "direct", selected, nil
+	}
+	if infra == nil {
+		return "", "", fmt.Errorf("backend %q is not declared", selected)
+	}
+	backend, ok := infra.Backends[selected]
+	if !ok {
+		return "", "", fmt.Errorf("backend %q is not declared", selected)
+	}
+	if err := validateBackend(backend); err != nil {
+		return "", "", err
+	}
+	return selected, backend.URL, nil
+}
+
 func infrastructureProviderNames(root string) ([]string, error) {
 	manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
 	if err != nil {
 		return nil, err
 	}
-	if manifest.Workspace.Infra == nil {
-		return nil, nil
+	return resolvedInfraProviders(root, manifest), nil
+}
+
+func resolvedInfraProviders(root string, manifest Config) []string {
+	var result []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		result = append(result, name)
 	}
-	return manifest.Workspace.Infra.Providers, nil
+	infra := manifest.Workspace.Infra
+	if infra != nil {
+		for _, name := range infra.Providers {
+			add(name)
+		}
+		if isDirectBackendURL(infra.Backend) {
+			add(inferInfraProviderFromBackendURL(infra.Backend))
+		}
+		backendNames := make([]string, 0, len(infra.Backends))
+		for name := range infra.Backends {
+			backendNames = append(backendNames, name)
+		}
+		sort.Strings(backendNames)
+		for _, name := range backendNames {
+			add(inferInfraProviderFromBackendURL(infra.Backends[name].URL))
+		}
+		envNames := make([]string, 0, len(infra.Environments))
+		for name := range infra.Environments {
+			envNames = append(envNames, name)
+		}
+		sort.Strings(envNames)
+		for _, name := range envNames {
+			if backend := infra.Environments[name].Backend; isDirectBackendURL(backend) {
+				add(inferInfraProviderFromBackendURL(backend))
+			}
+		}
+	}
+	hasEnv, hasShared := infrastructurePresence(root, infra)
+	if infra != nil || hasEnv || hasShared {
+		if envURL := os.Getenv("PULUMI_BACKEND_URL"); isDirectBackendURL(envURL) {
+			add(inferInfraProviderFromBackendURL(envURL))
+		}
+	}
+	return result
+}
+
+func inferInfraProviderFromBackendURL(rawURL string) string {
+	if strings.HasPrefix(rawURL, "gs://") {
+		return "gcp"
+	}
+	return ""
 }
 
 func runningInCI() bool {
@@ -860,16 +951,15 @@ const (
 )
 
 func infrastructurePresence(root string, infra *Infrastructure) (bool, bool) {
-	if infra == nil {
-		return false, false
-	}
-	envDir := infra.Directory
-	if envDir == "" {
-		envDir = defaultInfraDirectory
-	}
-	sharedDir := infra.SharedDirectory
-	if sharedDir == "" {
-		sharedDir = defaultSharedInfraDirectory
+	envDir := defaultInfraDirectory
+	sharedDir := defaultSharedInfraDirectory
+	if infra != nil {
+		if infra.Directory != "" {
+			envDir = infra.Directory
+		}
+		if infra.SharedDirectory != "" {
+			sharedDir = infra.SharedDirectory
+		}
 	}
 	return hasPulumiProgram(root, envDir), hasPulumiProgram(root, sharedDir)
 }

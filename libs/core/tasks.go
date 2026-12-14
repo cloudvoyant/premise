@@ -41,6 +41,9 @@ func ContractTasks(kind string) ([]string, error) {
 	if _, err := KindDirectory(kind); err != nil {
 		return nil, err
 	}
+	if kind == "e2e" {
+		return append([]string{}, e2eTasks...), nil
+	}
 
 	tasks := append([]string{}, commonTasks...)
 	if kind == "app" {
@@ -82,4 +85,15 @@ var appTasks = []string{
 	"dev",
 	"deploy",
 	"e2e",
+}
+
+var e2eTasks = []string{
+	"install",
+	"build",
+	"test",
+	"clean",
+	"lint",
+	"lint:fix",
+	"format",
+	"format:check",
 }

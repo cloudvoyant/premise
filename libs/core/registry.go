@@ -120,7 +120,7 @@ func ClassifyGenerateSelector(argument string) (ClassifiedGenerateSelector, erro
 // DetectProjectKind selects the root's configured CI lifecycle without
 // restricting which workspace and template-registry capabilities may coexist.
 func DetectProjectKind(root string) (ProjectKind, error) {
-	manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
+	raw, err := loadRawManifest(filepath.Join(root, ManifestFilename))
 	if err != nil {
 		return "", err
 	}
@@ -128,8 +128,8 @@ func DetectProjectKind(root string) (ProjectKind, error) {
 	if err != nil {
 		return "", err
 	}
-	hasRegistry := manifest.TemplateRegistry != nil
-	switch manifest.Workspace.Kind {
+	hasRegistry := raw.TemplateRegistry != nil
+	switch raw.Workspace.Kind {
 	case ProjectKindMonorepo:
 		if !hasMonorepo {
 			return "", errors.New("monorepo project requires top-level monorepo_root = true in mise.toml")
@@ -150,7 +150,7 @@ func DetectProjectKind(root string) (ProjectKind, error) {
 			return "", errors.New("premise project must configure a monorepo or template_registry")
 		}
 	default:
-		return "", fmt.Errorf("unsupported project kind %q", manifest.Workspace.Kind)
+		return "", fmt.Errorf("unsupported project kind %q", raw.Workspace.Kind)
 	}
 }
 

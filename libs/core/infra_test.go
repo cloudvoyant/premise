@@ -107,6 +107,10 @@ func TestPreviewCleanupHandlesMissingStacksWithoutHidingBackendFailures(t *testi
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CI", "")
+			t.Setenv("GITHUB_ACTIONS", "")
+			t.Setenv("GITLAB_CI", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			t.Setenv("STACK_LIST", listing)
 			t.Setenv("LIST_STATUS", tc.status)
 			t.Setenv("DESTROY_LOG", log)
@@ -266,6 +270,112 @@ func TestInfrastructureScaffoldingAndPathResolution(t *testing.T) {
 			}
 			if sharedRes.Directory != filepath.Join(root, "infra/shared") || sharedRes.ProjectName != "app-shared" || sharedRes.Stack != "shared" {
 				t.Fatalf("shared resolution = %#v", sharedRes)
+			}
+		})
+	})
+}
+
+func TestInfrastructureAutoDetectionAndFlatBackends(t *testing.T) {
+	t.Run("when infra.backend and environment backends use direct URLs alongside legacy named backends", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "flat-app")
+		localState := filepath.Join(t.TempDir(), "state")
+		content := `workspace:
+  name: flat-app
+  schema-version: "0.3"
+  infra:
+    backend: gs://default-state/flat-app
+    backends:
+      legacy:
+        url: s3://legacy-bucket/flat-app
+    environments:
+      stage:
+        backend: file://` + localState + `
+      prod:
+        backend: legacy
+`
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		devRes, devErr := ResolveInfrastructure(root, InfraOptions{Environment: "dev"})
+		stageRes, stageErr := ResolveInfrastructure(root, InfraOptions{Environment: "stage"})
+		prodRes, prodErr := ResolveInfrastructure(root, InfraOptions{Environment: "prod"})
+
+		t.Run("it resolves direct workspace, direct environment, and legacy named backends", func(t *testing.T) {
+			if devErr != nil || stageErr != nil || prodErr != nil {
+				t.Fatalf("errors = (%v, %v, %v)", devErr, stageErr, prodErr)
+			}
+			if devRes.BackendURL != "gs://default-state/flat-app" || devRes.BackendName != "direct" {
+				t.Fatalf("devRes = %#v", devRes)
+			}
+			if stageRes.BackendURL != "file://"+localState || stageRes.BackendName != "direct" {
+				t.Fatalf("stageRes = %#v", stageRes)
+			}
+			if prodRes.BackendURL != "s3://legacy-bucket/flat-app" || prodRes.BackendName != "legacy" {
+				t.Fatalf("prodRes = %#v", prodRes)
+			}
+		})
+	})
+
+	t.Run("when gs:// backend is unioned with explicit infra.providers", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "union-app")
+		content := `workspace:
+  name: union-app
+  schema-version: "0.3"
+  infra:
+    providers:
+      - azure
+      - gcp
+    backend: gs://union-state/app
+`
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		providers, err := infrastructureProviderNames(root)
+
+		t.Run("it deduplicates gcp while preserving explicit providers", func(t *testing.T) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(providers) != 2 || providers[0] != "azure" || providers[1] != "gcp" {
+				t.Fatalf("providers = %#v, want [azure gcp]", providers)
+			}
+		})
+	})
+
+	t.Run("when CI environment lacks GCP credentials for an inferred gs:// backend", func(t *testing.T) {
+		root := t.TempDir()
+		writePulumiYAML(t, filepath.Join(root, "infra/env"), "ci-gcp")
+		content := "workspace:\n  name: ci-gcp\n  schema-version: \"0.3\"\n  infra:\n    backend: gs://ci-state/app\n"
+		if err := os.WriteFile(filepath.Join(root, ManifestFilename), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+
+		err := EnsureInfrastructureEnvironment(root, true)
+
+		t.Run("it enforces GCP credentials", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "GOOGLE_APPLICATION_CREDENTIALS") {
+				t.Fatalf("error = %v, want missing GOOGLE_APPLICATION_CREDENTIALS", err)
+			}
+		})
+	})
+
+	t.Run("when preview branch is supplied through PM_BRANCH", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv("PM_BRANCH", "feature/from-env")
+
+		resolved, err := ResolveInfraOptions(t.Context(), root, InfraOptions{Environment: "preview"})
+
+		t.Run("it uses PM_BRANCH without requiring git branch lookup", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("ResolveInfraOptions() error = %v", err)
+			}
+			if resolved.Branch != "feature/from-env" {
+				t.Fatalf("Branch = %q, want feature/from-env", resolved.Branch)
 			}
 		})
 	})

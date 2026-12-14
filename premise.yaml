@@ -48,3 +48,13 @@ template_registry:
           populate: name
       substitutions:
         premise-lib: name
+    - name: premise-e2e
+      kind: e2e
+      path: templates/premise-e2e
+      version: 0.1.0
+      questions:
+        - prompt: "Target project or E2E suite name:"
+          type: string
+          populate: name
+      substitutions:
+        premise-e2e: name

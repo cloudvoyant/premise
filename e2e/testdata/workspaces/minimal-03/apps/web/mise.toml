@@ -1,0 +1,56 @@
+[tasks.build]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:build" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks.test]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:test" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks."format:check"]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:format:check" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks.lint]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:lint" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks.migrate]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:migrate:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "migrate" ]
+'''
+
+[tasks.deploy]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:deploy:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "deploy" ]
+'''
+
+[tasks.health]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:health:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "health" ]
+'''
+
+[tasks.rollback]
+usage = 'arg "<environment>"'
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "web:rollback:${usage_environment}" >> "$PREMISE_TEST_EVENTS"; fi
+'''
+
+[tasks.e2e]
+usage = '''
+arg "[environment]" default="local"
+flag "--record"
+flag "--playback"
+flag "--filter <pattern>"
+'''
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then
+  line="web:e2e:${usage_environment:-local}"
+  if [ "${usage_record:-false}" = "true" ]; then line="${line}:record"; fi
+  if [ "${usage_playback:-false}" = "true" ]; then line="${line}:playback"; fi
+  if [ -n "${usage_filter:-}" ]; then line="${line}:filter=${usage_filter}"; fi
+  echo "$line" >> "$PREMISE_TEST_EVENTS"
+fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "e2e" ]
+'''

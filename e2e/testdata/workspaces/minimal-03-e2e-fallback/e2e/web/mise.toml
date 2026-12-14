@@ -1,0 +1,23 @@
+[tasks.install]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "e2e-web:install:${PM_ENV:-}" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks.build]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "e2e-web:build:${PM_ENV:-}" >> "$PREMISE_TEST_EVENTS"; fi'
+
+[tasks.test]
+shell = "bash -c"
+usage = '''
+arg "[environment]" default="local"
+flag "--record"
+flag "--playback"
+flag "--filter <pattern>"
+'''
+run = '''
+if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then
+  echo "e2e-web:test:env=${usage_environment:-local}:pm_env=${PM_ENV:-}:branch=${PM_BRANCH:-}:stack=${PM_STACK:-}:backend=${PULUMI_BACKEND_URL:-}:record=${usage_record:-false}:playback=${usage_playback:-false}:filter=${usage_filter:-}" >> "$PREMISE_TEST_EVENTS"
+fi
+[ "${PREMISE_TEST_FAIL_TASK:-}" != "e2e" ]
+'''
+
+[tasks.clean]
+run = 'if [ -n "${PREMISE_TEST_EVENTS:-}" ]; then echo "e2e-web:clean:${PM_ENV:-}" >> "$PREMISE_TEST_EVENTS"; fi'

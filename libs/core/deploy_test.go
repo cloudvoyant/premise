@@ -211,6 +211,10 @@ func deploymentFailureFixture(t *testing.T) (string, string, DeployOptions) {
 	t.Setenv("TEST_DEPLOY_LOG", log)
 	t.Setenv("TEST_FAILURE_PHASE", "")
 	t.Setenv("TEST_ROLLBACK_FAILURE", "")
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("GITLAB_CI", "")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return root, log, DeployOptions{InfraOptions: InfraOptions{Environment: "dev"}, Release: "A"}
 }
