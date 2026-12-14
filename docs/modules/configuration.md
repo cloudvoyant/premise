@@ -16,7 +16,7 @@ workspace:
   schema-version: "0.3"
 ```
 
-When omitted, `workspace.kind` defaults to `monorepo`, and `workspace.providers` defaults to `ci: github`, `task_runner: mise`, `dev_env: mise`, `infra: pulumi`, and `versioning: svu`. On load, `0.3` workspaces also auto-discover projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*`, merging any explicit `workspace.projects` entries by name or path as overrides. Existing `schema-version: "0.2"` manifests remain fully supported, keeping explicit `workspace.projects` authoritative when declared.
+When omitted, `workspace.kind` defaults to `monorepo`, and `workspace.providers` defaults to `tools: mise`, `tasks: mise`, `versioning: svu`, and `ci` inferred from `.gitlab-ci.yml` or `.github/workflows` (defaulting to `github`). Legacy `0.2` `workspace.providers.infra` entries remain accepted on read, while infrastructure presence is determined from `workspace.infra` or `infra/{env,shared}/Pulumi.yaml`. On load, `0.3` workspaces also auto-discover projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*`, merging any explicit `workspace.projects` entries by name or path as overrides. Existing `schema-version: "0.2"` manifests remain fully supported, keeping explicit `workspace.projects` authoritative when declared.
 
 ```go
 manifest, err := core.LoadManifest(filepath.Join(root, core.ManifestFilename))
@@ -54,7 +54,7 @@ workspace:
 
 | API | Use |
 | --- | --- |
-| `DefaultProviders()` | Return the convention-first workspace provider defaults (`github`, `mise`, `mise`, `pulumi`, `svu`). |
+| `DefaultProviders()` | Return the convention-first workspace provider defaults (`github`, `mise`, `mise`, `svu`). |
 | `NewManifest(name)` | Create a minimal in-memory `0.3` manifest without redundant default boilerplate. |
 | `LoadManifest(path)` | Decode, apply defaults and `0.3` project auto-discovery, and validate one `premise.yaml`. |
 | `SaveManifest(path, manifest)` | Validate and atomically replace a manifest. |

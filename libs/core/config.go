@@ -184,7 +184,6 @@ func DefaultProviders() Providers {
 		CI:         "github",
 		Tools:      "mise",
 		Tasks:      "mise",
-		Infra:      "pulumi",
 		Versioning: "svu",
 	}
 }
@@ -706,7 +705,12 @@ func loadRawManifest(path string) (Config, error) {
 
 func resolveManifest(root string, raw Config) (Config, error) {
 	manifest := raw
-	manifest.Workspace.Providers = applyProviderDefaults(manifest.Workspace.Providers)
+	hasDiskInfra := false
+	if root != "" {
+		hasEnv, hasShared := infrastructurePresence(root, manifest.Workspace.Infra)
+		hasDiskInfra = hasEnv || hasShared
+	}
+	manifest.Workspace.Providers = applyProviderDefaults(root, manifest.Workspace.Providers)
 	if manifest.Workspace.Projects == nil {
 		manifest.Workspace.Projects = []Project{}
 	} else {
@@ -742,21 +746,16 @@ func resolveManifest(root string, raw Config) (Config, error) {
 		}
 	}
 
-	hasDiskInfra := false
-	if root != "" {
-		hasEnv, hasShared := infrastructurePresence(root, manifest.Workspace.Infra)
-		hasDiskInfra = hasEnv || hasShared
-	}
 	if err := manifest.validateWithContext(hasDiskInfra); err != nil {
 		return Config{}, err
 	}
 	return manifest, nil
 }
 
-func applyProviderDefaults(providers Providers) Providers {
+func applyProviderDefaults(root string, providers Providers) Providers {
 	defaults := DefaultProviders()
 	if providers.CI == "" {
-		providers.CI = defaults.CI
+		providers.CI = inferCIProvider(root, defaults.CI)
 	}
 	if providers.Tools == "" {
 		providers.Tools = defaults.Tools
@@ -764,13 +763,37 @@ func applyProviderDefaults(providers Providers) Providers {
 	if providers.Tasks == "" {
 		providers.Tasks = defaults.Tasks
 	}
-	if providers.Infra == "" {
-		providers.Infra = defaults.Infra
-	}
 	if providers.Versioning == "" {
 		providers.Versioning = defaults.Versioning
 	}
 	return providers
+}
+
+func inferCIProvider(root, fallback string) string {
+	if root != "" {
+		hasGitHub := pathExistsDir(filepath.Join(root, ".github", "workflows"))
+		hasGitLab := pathExistsFile(filepath.Join(root, ".gitlab-ci.yml"))
+		if hasGitLab && !hasGitHub {
+			return "gitlab"
+		}
+		if hasGitHub {
+			return "github"
+		}
+	}
+	if os.Getenv("GITLAB_CI") == "true" && os.Getenv("GITHUB_ACTIONS") != "true" {
+		return "gitlab"
+	}
+	return fallback
+}
+
+func pathExistsDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func pathExistsFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 func effectiveWorkspaceKind(manifest Config) ProjectKind {

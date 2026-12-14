@@ -411,6 +411,31 @@ func TestSchemaDefaultsAndCompatibility(t *testing.T) {
 		})
 	})
 
+	t.Run("when inferring ci provider from workspace files", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".gitlab-ci.yml"), []byte("stages: [test]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, ManifestFilename)
+		if err := os.WriteFile(path, []byte("workspace:\n  name: inferred\n  schema-version: \"0.3\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := LoadManifest(path)
+
+		t.Run("it infers gitlab from .gitlab-ci.yml and leaves legacy providers.infra unset", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("LoadManifest() error = %v", err)
+			}
+			if loaded.Workspace.Providers.CI != "gitlab" {
+				t.Fatalf("providers.ci = %q, want gitlab", loaded.Workspace.Providers.CI)
+			}
+			if loaded.Workspace.Providers.Infra != "" {
+				t.Fatalf("providers.infra = %q, want empty", loaded.Workspace.Providers.Infra)
+			}
+		})
+	})
+
 	t.Run("when loading an unsupported schema version", func(t *testing.T) {
 		root := t.TempDir()
 		path := filepath.Join(root, ManifestFilename)
