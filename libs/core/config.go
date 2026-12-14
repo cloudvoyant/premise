@@ -367,6 +367,148 @@ func (manifest Config) Validate() error {
 	return manifest.validateWithContext(false)
 }
 
+func ValidatePlatformDeclaration(declaration PlatformDeclaration) error {
+	seen := map[string]struct{}{}
+	for field, values := range map[string][]string{"check_platforms": declaration.CheckPlatforms, "release_platforms": declaration.ReleasePlatforms} {
+		for _, value := range values {
+			if _, ok := validPlatforms[value]; !ok {
+				return fmt.Errorf("%s contains unknown platform %q", field, value)
+			}
+			if _, ok := seen[field+":"+value]; ok {
+				return fmt.Errorf("%s contains duplicate platform %q", field, value)
+			}
+			seen[field+":"+value] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// DeclaredTemplates returns registry source templates for discovery and generation.
+// Unlike PublicationTargets, it never converts workspace applications into packages.
+func (manifest Config) DeclaredTemplates() []Template {
+	if manifest.TemplateRegistry == nil {
+		return nil
+	}
+	return manifest.TemplateRegistry.Templates
+}
+
+// PublicationTargets returns the templates that represent publishable packages
+// for the configured workspace lifecycle. Registry workspaces publish their
+// declared templates; monorepos publish their registered projects. The
+// workspace kind is authoritative when both forms are present.
+func (manifest Config) PublicationTargets() []Template {
+	var targets []Template
+	switch effectiveWorkspaceKind(manifest) {
+	case ProjectKindTemplateRegistry:
+		targets = append(targets, manifest.DeclaredTemplates()...)
+	default:
+		targets = make([]Template, 0, len(manifest.Workspace.Projects))
+		for _, project := range manifest.Workspace.Projects {
+			slashPath := filepath.ToSlash(project.Path)
+			if strings.HasPrefix(slashPath, "e2e/") {
+				continue
+			}
+			kind := ""
+			if strings.HasPrefix(slashPath, "apps/") {
+				kind = "app"
+			} else if strings.HasPrefix(slashPath, "libs/") {
+				kind = "lib"
+			}
+			targets = append(targets, Template{Name: project.Name, Kind: kind, Path: project.Path, Version: project.Version, CI: project.CI, Package: project.Package})
+		}
+	}
+	sort.SliceStable(targets, func(i, j int) bool {
+		if targets[i].Path == targets[j].Path {
+			return targets[i].Name < targets[j].Name
+		}
+		return targets[i].Path < targets[j].Path
+	})
+	return targets
+}
+
+func (manifest Config) FindTemplate(name string) (Template, error) {
+	for _, template := range manifest.DeclaredTemplates() {
+		if template.Name == name {
+			return template, nil
+		}
+	}
+	return Template{}, fmt.Errorf("template %q is not declared", name)
+}
+
+// MergePackageManagers appends package-manager IDs that are not already
+// declared, preserving both the existing order and the order of incoming IDs.
+func (manifest *Config) MergePackageManagers(packageManagers ...string) error {
+	seen := make(map[string]struct{}, len(manifest.Workspace.PackageManagers)+len(packageManagers))
+	for _, packageManager := range manifest.Workspace.PackageManagers {
+		seen[packageManager] = struct{}{}
+	}
+	for _, packageManager := range packageManagers {
+		if _, exists := seen[packageManager]; exists {
+			continue
+		}
+		manifest.Workspace.PackageManagers = append(manifest.Workspace.PackageManagers, packageManager)
+		seen[packageManager] = struct{}{}
+	}
+	return manifest.Validate()
+}
+
+func (manifest *Config) AddProject(project Project) error {
+	for _, existing := range manifest.Workspace.Projects {
+		if existing.Name == project.Name {
+			return fmt.Errorf("project %q is already registered", project.Name)
+		}
+		if existing.Path == project.Path {
+			return fmt.Errorf("project path %q is already registered", project.Path)
+		}
+	}
+	manifest.Workspace.Projects = append(manifest.Workspace.Projects, project)
+	sort.Slice(manifest.Workspace.Projects, func(i, j int) bool {
+		return manifest.Workspace.Projects[i].Path < manifest.Workspace.Projects[j].Path
+	})
+	return manifest.Validate()
+}
+
+func ValidateProjectName(name string) error {
+	if !projectNamePattern.MatchString(name) || name == "." || name == ".." {
+		return fmt.Errorf("%q must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens", name)
+	}
+	return nil
+}
+
+func ValidateTemplateName(name string) error {
+	if err := ValidateProjectName(name); err != nil {
+		return fmt.Errorf("invalid template name: %w", err)
+	}
+	return nil
+}
+
+func KindDirectory(kind string) (string, error) {
+	switch kind {
+	case "app":
+		return "apps", nil
+	case "lib":
+		return "libs", nil
+	case "e2e":
+		return "e2e", nil
+	default:
+		return "", fmt.Errorf("unsupported template kind %q", kind)
+	}
+}
+
+func ResolveSubstitutions(template Template, answers map[string]string) (map[string]string, error) {
+	replacements := make(map[string]string, len(template.Substitutions))
+	for token, answerName := range template.Substitutions {
+		value, exists := answers[answerName]
+		if !exists {
+			return nil, fmt.Errorf("substitution %q requires answer %q", token, answerName)
+		}
+		replacements[token] = value
+	}
+	return replacements, nil
+}
+
+// Private helpers ------------------------------------------------------------
+
 func (manifest Config) validateWithContext(hasDiskInfra bool) error {
 	if strings.TrimSpace(manifest.Workspace.Name) == "" {
 		return errors.New("workspace.name is required")
@@ -520,148 +662,6 @@ func (manifest Config) validateWithContext(hasDiskInfra bool) error {
 	}
 	return validateInfrastructure(manifest, hasDiskInfra)
 }
-
-func ValidatePlatformDeclaration(declaration PlatformDeclaration) error {
-	seen := map[string]struct{}{}
-	for field, values := range map[string][]string{"check_platforms": declaration.CheckPlatforms, "release_platforms": declaration.ReleasePlatforms} {
-		for _, value := range values {
-			if _, ok := validPlatforms[value]; !ok {
-				return fmt.Errorf("%s contains unknown platform %q", field, value)
-			}
-			if _, ok := seen[field+":"+value]; ok {
-				return fmt.Errorf("%s contains duplicate platform %q", field, value)
-			}
-			seen[field+":"+value] = struct{}{}
-		}
-	}
-	return nil
-}
-
-// DeclaredTemplates returns registry source templates for discovery and generation.
-// Unlike PublicationTargets, it never converts workspace applications into packages.
-func (manifest Config) DeclaredTemplates() []Template {
-	if manifest.TemplateRegistry == nil {
-		return nil
-	}
-	return manifest.TemplateRegistry.Templates
-}
-
-// PublicationTargets returns the templates that represent publishable packages
-// for the configured workspace lifecycle. Registry workspaces publish their
-// declared templates; monorepos publish their registered projects. The
-// workspace kind is authoritative when both forms are present.
-func (manifest Config) PublicationTargets() []Template {
-	var targets []Template
-	switch effectiveWorkspaceKind(manifest) {
-	case ProjectKindTemplateRegistry:
-		targets = append(targets, manifest.DeclaredTemplates()...)
-	default:
-		targets = make([]Template, 0, len(manifest.Workspace.Projects))
-		for _, project := range manifest.Workspace.Projects {
-			slashPath := filepath.ToSlash(project.Path)
-			if strings.HasPrefix(slashPath, "e2e/") {
-				continue
-			}
-			kind := ""
-			if strings.HasPrefix(slashPath, "apps/") {
-				kind = "app"
-			} else if strings.HasPrefix(slashPath, "libs/") {
-				kind = "lib"
-			}
-			targets = append(targets, Template{Name: project.Name, Kind: kind, Path: project.Path, Version: project.Version, CI: project.CI, Package: project.Package})
-		}
-	}
-	sort.SliceStable(targets, func(i, j int) bool {
-		if targets[i].Path == targets[j].Path {
-			return targets[i].Name < targets[j].Name
-		}
-		return targets[i].Path < targets[j].Path
-	})
-	return targets
-}
-
-func (manifest Config) FindTemplate(name string) (Template, error) {
-	for _, template := range manifest.DeclaredTemplates() {
-		if template.Name == name {
-			return template, nil
-		}
-	}
-	return Template{}, fmt.Errorf("template %q is not declared", name)
-}
-
-// MergePackageManagers appends package-manager IDs that are not already
-// declared, preserving both the existing order and the order of incoming IDs.
-func (manifest *Config) MergePackageManagers(packageManagers ...string) error {
-	seen := make(map[string]struct{}, len(manifest.Workspace.PackageManagers)+len(packageManagers))
-	for _, packageManager := range manifest.Workspace.PackageManagers {
-		seen[packageManager] = struct{}{}
-	}
-	for _, packageManager := range packageManagers {
-		if _, exists := seen[packageManager]; exists {
-			continue
-		}
-		manifest.Workspace.PackageManagers = append(manifest.Workspace.PackageManagers, packageManager)
-		seen[packageManager] = struct{}{}
-	}
-	return manifest.Validate()
-}
-
-func (manifest *Config) AddProject(project Project) error {
-	for _, existing := range manifest.Workspace.Projects {
-		if existing.Name == project.Name {
-			return fmt.Errorf("project %q is already registered", project.Name)
-		}
-		if existing.Path == project.Path {
-			return fmt.Errorf("project path %q is already registered", project.Path)
-		}
-	}
-	manifest.Workspace.Projects = append(manifest.Workspace.Projects, project)
-	sort.Slice(manifest.Workspace.Projects, func(i, j int) bool {
-		return manifest.Workspace.Projects[i].Path < manifest.Workspace.Projects[j].Path
-	})
-	return manifest.Validate()
-}
-
-func ValidateProjectName(name string) error {
-	if !projectNamePattern.MatchString(name) || name == "." || name == ".." {
-		return fmt.Errorf("%q must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens", name)
-	}
-	return nil
-}
-
-func ValidateTemplateName(name string) error {
-	if err := ValidateProjectName(name); err != nil {
-		return fmt.Errorf("invalid template name: %w", err)
-	}
-	return nil
-}
-
-func KindDirectory(kind string) (string, error) {
-	switch kind {
-	case "app":
-		return "apps", nil
-	case "lib":
-		return "libs", nil
-	case "e2e":
-		return "e2e", nil
-	default:
-		return "", fmt.Errorf("unsupported template kind %q", kind)
-	}
-}
-
-func ResolveSubstitutions(template Template, answers map[string]string) (map[string]string, error) {
-	replacements := make(map[string]string, len(template.Substitutions))
-	for token, answerName := range template.Substitutions {
-		value, exists := answers[answerName]
-		if !exists {
-			return nil, fmt.Errorf("substitution %q requires answer %q", token, answerName)
-		}
-		replacements[token] = value
-	}
-	return replacements, nil
-}
-
-// Private helpers ------------------------------------------------------------
 
 func decodeManifest(path string) (Config, error) {
 	file, err := os.Open(path)
@@ -1151,7 +1151,11 @@ func validateInfrastructure(manifest Config, hasDiskInfra bool) error {
 
 		if infra.Backend != "" {
 			if isDirectBackendURL(infra.Backend) {
-				if err := validateBackend(InfraBackend{URL: infra.Backend, AllowLocal: true}); err != nil {
+				direct := InfraBackend{
+					URL:        infra.Backend,
+					AllowLocal: true,
+				}
+				if err := validateBackend(direct); err != nil {
 					return fmt.Errorf("infrastructure default backend: %w", err)
 				}
 			} else if _, ok := infra.Backends[infra.Backend]; !ok {
@@ -1169,7 +1173,11 @@ func validateInfrastructure(manifest Config, hasDiskInfra bool) error {
 			}
 			if env.Backend != "" {
 				if isDirectBackendURL(env.Backend) {
-					if err := validateBackend(InfraBackend{URL: env.Backend, AllowLocal: true}); err != nil {
+					direct := InfraBackend{
+						URL:        env.Backend,
+						AllowLocal: true,
+					}
+					if err := validateBackend(direct); err != nil {
 						return fmt.Errorf("environment %s backend: %w", name, err)
 					}
 				} else if _, ok := infra.Backends[env.Backend]; !ok {

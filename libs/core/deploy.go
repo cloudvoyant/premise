@@ -57,7 +57,11 @@ func RunE2E(ctx context.Context, root string, options E2EOptions, stdin io.Reade
 	if err != nil {
 		return err
 	}
-	runner := infraCommandRunner{stdin: stdin, stdout: stdout, stderr: stderr}
+	runner := infraCommandRunner{
+		stdin:  stdin,
+		stdout: stdout,
+		stderr: stderr,
+	}
 	return executeE2EPlan(ctx, root, plan, envName, options.Args, environment, runner)
 }
 
@@ -92,7 +96,11 @@ func RunApplicationDeployment(ctx context.Context, root string, options DeployOp
 		"PM_STACK": destination.Stack, "PULUMI_BACKEND_URL": destination.BackendURL,
 		"PM_INFRA_BACKEND": options.Backend, "PM_RELEASE": options.Release,
 	}
-	runner := infraCommandRunner{stdin: stdin, stdout: stdout, stderr: stderr}
+	runner := infraCommandRunner{
+		stdin:  stdin,
+		stdout: stdout,
+		stderr: stderr,
+	}
 	var attempted []deploymentTarget
 	rollback := func(phase string, failure error) error {
 		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)

@@ -52,7 +52,10 @@ func PlanMigrations(root string, manifest Config) ([]MigrationGroup, error) {
 				assigned[project] = true
 			}
 			names[name] = true
-			groups = append(groups, MigrationGroup{Name: name, Projects: projects})
+			groups = append(groups, MigrationGroup{
+				Name:     name,
+				Projects: projects,
+			})
 		}
 	}
 	for _, target := range targets {
@@ -62,7 +65,10 @@ func PlanMigrations(root string, manifest Config) ([]MigrationGroup, error) {
 		if names[target.Name] {
 			return nil, fmt.Errorf("migration group %s conflicts with an independent application job; rename the group", target.Name)
 		}
-		groups = append(groups, MigrationGroup{Name: target.Name, Projects: []string{target.Name}})
+		groups = append(groups, MigrationGroup{
+			Name:     target.Name,
+			Projects: []string{target.Name},
+		})
 	}
 	return groups, nil
 }

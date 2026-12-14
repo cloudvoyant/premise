@@ -693,13 +693,21 @@ func resolveInfraBackend(infra *Infrastructure, settings InfraEnvironment, overr
 		if envURL == "" {
 			return "", "", fmt.Errorf("set PULUMI_BACKEND_URL or declare an infrastructure backend")
 		}
-		if err := validateBackend(InfraBackend{URL: envURL, AllowLocal: true}); err != nil {
+		direct := InfraBackend{
+			URL:        envURL,
+			AllowLocal: true,
+		}
+		if err := validateBackend(direct); err != nil {
 			return "", "", err
 		}
 		return "environment", envURL, nil
 	}
 	if isDirectBackendURL(selected) {
-		if err := validateBackend(InfraBackend{URL: selected, AllowLocal: true}); err != nil {
+		direct := InfraBackend{
+			URL:        selected,
+			AllowLocal: true,
+		}
+		if err := validateBackend(direct); err != nil {
 			return "", "", err
 		}
 		return "direct", selected, nil
