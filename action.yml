@@ -263,6 +263,7 @@ runs:
       env:
         FLOW: ${{ inputs.flow }}
         RELEASE_MODE: ${{ inputs.release }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         if [[ "$FLOW" == "on-merge" && ( "$RELEASE_MODE" == "auto" || "$RELEASE_MODE" == "github" ) ]]; then
