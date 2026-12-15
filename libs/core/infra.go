@@ -179,9 +179,6 @@ func EnsureWorkspaceStateBackend(ctx context.Context, root string, opts StateBac
 	}
 	spec := buildStateBackendSpec(backendURL, global, opts.CreateOnly)
 	if parsed.Scheme == "gs" && strings.TrimSpace(spec.Project) == "" {
-		if opts.AllowUnset {
-			return backendURL, nil
-		}
 		return backendURL, nil
 	}
 	if err := provider.EnsureStateBackend(ctx, root, spec, stdin, stdout, stderr); err != nil {

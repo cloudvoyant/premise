@@ -131,104 +131,12 @@ func PushCISecrets(ctx context.Context, root string, opts PushSecretsOptions, st
 	if err := validateCISecretScope(opts.Scope); err != nil {
 		return PushSecretsResult{}, err
 	}
-	secretsMap := map[string]string{}
-	varsMap := map[string]string{}
-
-	if strings.TrimSpace(opts.FromFnox) != "" {
-		fnoxPath := opts.FromFnox
-		if !filepath.IsAbs(fnoxPath) {
-			fnoxPath = filepath.Join(root, fnoxPath)
-		}
-		if err := rejectSymlinkComponents(root, fnoxPath); err != nil && !filepath.IsAbs(opts.FromFnox) {
-			return PushSecretsResult{}, err
-		}
-		if _, err := os.Stat(fnoxPath); err != nil {
-			return PushSecretsResult{}, fmt.Errorf("read fnox config %s: %w", opts.FromFnox, err)
-		}
-		profile := strings.TrimSpace(opts.Profile)
-		if profile == "" {
-			var err error
-			profile, err = resolveFnoxProfileChain(fnoxPath, "ci", true)
-			if err != nil {
-				return PushSecretsResult{}, err
-			}
-		}
-		exported, err := (extensions.Fnox{Environment: os.Environ()}).ExportJSON(ctx, filepath.Dir(fnoxPath), fnoxPath, profile)
-		if err != nil {
-			return PushSecretsResult{}, err
-		}
-		for key, value := range expandDotenvMap(exported) {
-			secretsMap[key] = value
-		}
+	secretsMap, varsMap, err := collectPushSecretInputs(ctx, root, opts, stdin)
+	if err != nil {
+		return PushSecretsResult{}, err
 	}
-
-	for _, filePath := range opts.SecretFiles {
-		parsed, err := readDotenvFile(root, filePath)
-		if err != nil {
-			return PushSecretsResult{}, err
-		}
-		for key, value := range parsed {
-			secretsMap[key] = value
-		}
-	}
-	for _, filePath := range opts.VarFiles {
-		parsed, err := readDotenvFile(root, filePath)
-		if err != nil {
-			return PushSecretsResult{}, err
-		}
-		for key, value := range parsed {
-			varsMap[key] = value
-		}
-	}
-
-	if opts.FromStdin {
-		if stdin == nil {
-			return PushSecretsResult{}, errors.New("--stdin specified with no input stream")
-		}
-		data, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
-		if err != nil {
-			return PushSecretsResult{}, fmt.Errorf("read --stdin: %w", err)
-		}
-		parsed, err := parseSecretStream(data)
-		if err != nil {
-			return PushSecretsResult{}, err
-		}
-		for key, value := range parsed {
-			secretsMap[key] = value
-		}
-	}
-
-	for _, entry := range opts.Secrets {
-		key, value, err := parseKeyValueOrEnv(entry)
-		if err != nil {
-			return PushSecretsResult{}, fmt.Errorf("--secret %s: %w", entry, err)
-		}
-		secretsMap[key] = value
-	}
-	for _, entry := range opts.Vars {
-		key, value, err := parseKeyValueOrEnv(entry)
-		if err != nil {
-			return PushSecretsResult{}, fmt.Errorf("--var %s: %w", entry, err)
-		}
-		varsMap[key] = value
-	}
-
-	if len(secretsMap) == 0 && len(varsMap) == 0 {
-		return PushSecretsResult{}, errors.New("no secrets or variables supplied; use --from-fnox, --secret-file, --var-file, --secret, --var, or --stdin")
-	}
-
-	for key, value := range secretsMap {
-		if err := validateEnvKey(key); err != nil {
-			return PushSecretsResult{}, fmt.Errorf("secret %w", err)
-		}
-		if value == "" {
-			return PushSecretsResult{}, fmt.Errorf("secret %q has an empty value", key)
-		}
-	}
-	for key := range varsMap {
-		if err := validateEnvKey(key); err != nil {
-			return PushSecretsResult{}, fmt.Errorf("variable %w", err)
-		}
+	if err := validatePushEntries(secretsMap, varsMap); err != nil {
+		return PushSecretsResult{}, err
 	}
 
 	bundleName := strings.TrimSpace(opts.BundleName)
@@ -345,6 +253,127 @@ func (writer *secretRedactor) Flush() error {
 	}
 	_, err := io.WriteString(writer.destination, text)
 	return err
+}
+
+func collectPushSecretInputs(ctx context.Context, root string, opts PushSecretsOptions, stdin io.Reader) (map[string]string, map[string]string, error) {
+	secretsMap := map[string]string{}
+	varsMap := map[string]string{}
+
+	if err := collectFnoxPushSecrets(ctx, root, opts, secretsMap); err != nil {
+		return nil, nil, err
+	}
+	if err := mergeDotenvFiles(root, opts.SecretFiles, secretsMap); err != nil {
+		return nil, nil, err
+	}
+	if err := mergeDotenvFiles(root, opts.VarFiles, varsMap); err != nil {
+		return nil, nil, err
+	}
+	if opts.FromStdin {
+		if err := mergeStdinSecrets(stdin, secretsMap); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := mergeInlineEntries("--secret", opts.Secrets, secretsMap); err != nil {
+		return nil, nil, err
+	}
+	if err := mergeInlineEntries("--var", opts.Vars, varsMap); err != nil {
+		return nil, nil, err
+	}
+	return secretsMap, varsMap, nil
+}
+
+func collectFnoxPushSecrets(ctx context.Context, root string, opts PushSecretsOptions, target map[string]string) error {
+	if strings.TrimSpace(opts.FromFnox) == "" {
+		return nil
+	}
+	fnoxPath := opts.FromFnox
+	if !filepath.IsAbs(fnoxPath) {
+		fnoxPath = filepath.Join(root, fnoxPath)
+	}
+	if err := rejectSymlinkComponents(root, fnoxPath); err != nil && !filepath.IsAbs(opts.FromFnox) {
+		return err
+	}
+	if _, err := os.Stat(fnoxPath); err != nil {
+		return fmt.Errorf("read fnox config %s: %w", opts.FromFnox, err)
+	}
+	profile := strings.TrimSpace(opts.Profile)
+	if profile == "" {
+		var err error
+		profile, err = resolveFnoxProfileChain(fnoxPath, "ci", true)
+		if err != nil {
+			return err
+		}
+	}
+	exported, err := (extensions.Fnox{Environment: os.Environ()}).ExportJSON(ctx, filepath.Dir(fnoxPath), fnoxPath, profile)
+	if err != nil {
+		return err
+	}
+	for key, value := range expandDotenvMap(exported) {
+		target[key] = value
+	}
+	return nil
+}
+
+func mergeDotenvFiles(root string, paths []string, target map[string]string) error {
+	for _, filePath := range paths {
+		parsed, err := readDotenvFile(root, filePath)
+		if err != nil {
+			return err
+		}
+		for key, value := range parsed {
+			target[key] = value
+		}
+	}
+	return nil
+}
+
+func mergeStdinSecrets(stdin io.Reader, target map[string]string) error {
+	if stdin == nil {
+		return errors.New("--stdin specified with no input stream")
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
+	if err != nil {
+		return fmt.Errorf("read --stdin: %w", err)
+	}
+	parsed, err := parseSecretStream(data)
+	if err != nil {
+		return err
+	}
+	for key, value := range parsed {
+		target[key] = value
+	}
+	return nil
+}
+
+func mergeInlineEntries(flagName string, entries []string, target map[string]string) error {
+	for _, entry := range entries {
+		key, value, err := parseKeyValueOrEnv(entry)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", flagName, entry, err)
+		}
+		target[key] = value
+	}
+	return nil
+}
+
+func validatePushEntries(secretsMap, varsMap map[string]string) error {
+	if len(secretsMap) == 0 && len(varsMap) == 0 {
+		return errors.New("no secrets or variables supplied; use --from-fnox, --secret-file, --var-file, --secret, --var, or --stdin")
+	}
+	for key, value := range secretsMap {
+		if err := validateEnvKey(key); err != nil {
+			return fmt.Errorf("secret %w", err)
+		}
+		if value == "" {
+			return fmt.Errorf("secret %q has an empty value", key)
+		}
+	}
+	for key := range varsMap {
+		if err := validateEnvKey(key); err != nil {
+			return fmt.Errorf("variable %w", err)
+		}
+	}
+	return nil
 }
 
 func validateCISecretScope(scope providers.CISecretScope) error {
