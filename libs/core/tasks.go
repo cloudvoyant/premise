@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"sort"
 )
 
 var ErrProjectNotFound = errors.New("project not found")
@@ -13,7 +15,27 @@ var ErrProjectNotFound = errors.New("project not found")
 // Public API -----------------------------------------------------------------
 
 // RunRootTask runs a named Mise task from the workspace root.
+// When task is cyclo and the root mise.toml does not declare it, Premise runs cyclo per project.
 func RunRootTask(ctx context.Context, root, task string, stdin io.Reader, stdout, stderr io.Writer, arguments ...string) error {
+	if task == "cyclo" {
+		runner := miseRunner{Stdin: stdin, Stdout: stdout, Stderr: stderr, Ceiling: filepath.Dir(root)}
+		exists, err := runner.taskExists(ctx, root, "cyclo")
+		if err != nil {
+			return err
+		}
+		if !exists {
+			manifest, loadErr := LoadManifest(filepath.Join(root, ManifestFilename))
+			if loadErr != nil {
+				return loadErr
+			}
+			for _, project := range manifest.Workspace.Projects {
+				if err := RunProjectTask(ctx, root, project.Name, "cyclo", stdin, stdout, stderr, arguments...); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
 	return runMiseTask(ctx, root, root, task, stdin, stdout, stderr, arguments...)
 }
 
@@ -22,16 +44,38 @@ func RunProjectContracts(ctx context.Context, root, task string, stdin io.Reader
 	return runMiseTask(ctx, root, root, "//...:"+task, stdin, stdout, stderr, arguments...)
 }
 
-// RunProjectTask runs a named Mise task from a generated project.
+// RunProjectTask runs a named Mise task from a generated project, falling back to backend
+// static-analysis defaults when a project does not declare format, lint, or cyclo.
 func RunProjectTask(ctx context.Context, root, projectName, task string, stdin io.Reader, stdout, stderr io.Writer, arguments ...string) error {
 	manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
 	if err != nil {
 		return err
 	}
 	for _, project := range manifest.Workspace.Projects {
-		if project.Name == projectName {
-			return runMiseTask(ctx, root, filepath.Join(root, project.Path), task, stdin, stdout, stderr, arguments...)
+		if project.Name != projectName {
+			continue
 		}
+		directory := filepath.Join(root, project.Path)
+		if isStaticAnalysisHook(task) {
+			runner := miseRunner{Stdin: stdin, Stdout: stdout, Stderr: stderr, Ceiling: filepath.Dir(root)}
+			exists, existErr := runner.taskExists(ctx, directory, task)
+			if existErr != nil {
+				return existErr
+			}
+			if !exists {
+				handled, fallbackErr := runStaticAnalysisFallback(ctx, root, directory, project.Path, manifest, task, runner)
+				if fallbackErr != nil {
+					return fallbackErr
+				}
+				if handled {
+					return nil
+				}
+				if task == "cyclo" {
+					return nil
+				}
+			}
+		}
+		return runMiseTask(ctx, root, directory, task, stdin, stdout, stderr, arguments...)
 	}
 	return fmt.Errorf("%w: %s", ErrProjectNotFound, projectName)
 }
@@ -64,6 +108,85 @@ func runMiseTask(ctx context.Context, root, directory, task string, stdin io.Rea
 		return fmt.Errorf("mise run %s: %w", task, err)
 	}
 	return nil
+}
+
+func isStaticAnalysisHook(task string) bool {
+	switch task {
+	case "format", "format:check", "lint", "lint:fix", "cyclo":
+		return true
+	default:
+		return false
+	}
+}
+
+func staticAnalysisToolSpecs(tools map[string]string) []string {
+	keys := make([]string, 0, len(tools))
+	for name := range tools {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	specs := make([]string, 0, len(keys))
+	for _, name := range keys {
+		version := tools[name]
+		if version != "" {
+			specs = append(specs, name+"@"+version)
+		} else {
+			specs = append(specs, name)
+		}
+	}
+	return specs
+}
+
+func writeTemporaryFallbackFiles(directory string, files map[string]string) (func(), error) {
+	if len(files) == 0 {
+		return func() {}, nil
+	}
+	var created []string
+	cleanup := func() {
+		for _, path := range created {
+			_ = os.Remove(path)
+		}
+	}
+	keys := make([]string, 0, len(files))
+	for name := range files {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		target := filepath.Join(directory, name)
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		if err := os.WriteFile(target, []byte(files[name]), 0o600); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("write fallback config %s: %w", name, err)
+		}
+		created = append(created, target)
+	}
+	return cleanup, nil
+}
+
+func runStaticAnalysisFallback(ctx context.Context, root, directory, projectPath string, manifest Config, task string, runner miseRunner) (bool, error) {
+	defaults, ok, err := StaticAnalysisDefaultsForProject(root, projectPath, manifest)
+	if err != nil || !ok {
+		return false, err
+	}
+	cmdText, exists := defaults.Commands[task]
+	if !exists || cmdText == "" {
+		return false, nil
+	}
+	cleanup, err := writeTemporaryFallbackFiles(directory, defaults.FallbackFiles)
+	if err != nil {
+		return true, err
+	}
+	defer cleanup()
+	toolSpecs := staticAnalysisToolSpecs(defaults.Tools)
+	args := append([]string{"exec"}, toolSpecs...)
+	args = append(args, "--", "sh", "-c", cmdText)
+	if err := runner.run(ctx, directory, nil, args...); err != nil {
+		return true, fmt.Errorf("backend default %s: %w", task, err)
+	}
+	return true, nil
 }
 
 var commonTasks = []string{

@@ -988,3 +988,33 @@ func TestCargoReleaseConfiguration(t *testing.T) {
 		})
 	})
 }
+
+func TestCargoStaticAnalysisDefaults(t *testing.T) {
+	t.Run("when a Cargo crate has Cargo.toml and no clippy.toml", func(t *testing.T) {
+		root := t.TempDir()
+		crateDir := filepath.Join(root, "apps", "agent")
+		if err := os.MkdirAll(crateDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(crateDir, "Cargo.toml"), []byte("[package]\nname = \"agent\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		defaults, ok, err := (Cargo{}).StaticAnalysisDefaults(root, "apps/agent")
+
+		t.Run("it supplies rust tools, fallback clippy.toml, and crate-scoped clippy/rustfmt hooks", func(t *testing.T) {
+			if err != nil || !ok {
+				t.Fatalf("got (%v, %v)", ok, err)
+			}
+			if defaults.Tools["rust"] == "" {
+				t.Fatalf("missing rust tool: %#v", defaults.Tools)
+			}
+			if !strings.Contains(defaults.FallbackFiles["clippy.toml"], "cognitive-complexity-threshold = 15") {
+				t.Fatalf("missing fallback clippy.toml: %#v", defaults.FallbackFiles)
+			}
+			if !strings.Contains(defaults.Commands["cyclo"], "cargo clippy -p agent") || !strings.Contains(defaults.Commands["cyclo"], "clippy::cognitive_complexity") {
+				t.Fatalf("unexpected cyclo command: %q", defaults.Commands["cyclo"])
+			}
+		})
+	})
+}

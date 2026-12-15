@@ -22,6 +22,10 @@ run = 'echo "premise-lib: lint"'
 description = "Run the lint:fix contract"
 run = 'echo "premise-lib: lint:fix"'
 
+[tasks.cyclo]
+description = "Run cyclomatic complexity checks"
+run = 'echo "premise-lib: cyclo"'
+
 [tasks.format]
 description = "Run the format contract"
 run = 'echo "premise-lib: format"'

@@ -16,6 +16,8 @@ type CIPlan struct {
 	HasSharedInfrastructure bool
 	HasGitHubRelease        bool
 	HasPublishablePackages  bool
+	HasSubmodules           bool
+	Submodules              string
 	Matrix                  any
 	Migrations              any
 	HasMigrations           bool
@@ -41,4 +43,13 @@ func CIIdentityToken(ctx context.Context, audience, path string) error {
 		return err
 	}
 	return provider.IdentityToken(ctx, audience, path)
+}
+
+// CIOIDCCredentialSource returns a URL-sourced runner OIDC descriptor when available.
+func CIOIDCCredentialSource(audience string) (OIDCCredentialSource, bool, error) {
+	provider, err := CIOutputProvider("github")
+	if err != nil {
+		return OIDCCredentialSource{}, false, err
+	}
+	return provider.OIDCCredentialSource(audience)
 }

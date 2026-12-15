@@ -71,7 +71,22 @@ pm secrets pull --project web --env preview --branch feature/example
 
 Premise sets `PM_ENV` and `PM_BRANCH`, selects the matching fnox profile, and runs the task. Omit `--project` to run all declared project tasks with that name. Projects without the task are skipped.
 
-The application or Mise loads the generated file for local runs.
+The application or Mise loads the generated file for local runs. To export secrets directly to stdout without writing a `.env` file, pass `--format shell`, `dotenv`, or `json`:
+
+```sh
+eval "$(pm secrets pull --env dev --format shell)"
+```
+
+## Pushing CI secrets and variables
+
+Use `pm secrets push` to sync GitHub Actions secrets and variables at organization, repository, or environment scope through `gh` stdin without exposing values in command arguments:
+
+```sh
+pm secrets push --org cloudvoyant --visibility selected --repos difflab-io,platform --var GCP_WORKLOAD_IDENTITY_PROVIDER=projects/... --var GCP_SERVICE_ACCOUNT=deploy@...
+pm secrets push --repo cloudvoyant/difflab-io --from-fnox fnox.toml --profile ci --bundle --dry-run
+```
+
+In CI workflows, `pm infra auth --ci --env "$PM_ENV" --env-file "$GITHUB_ENV"` unpacks `PM_CI_VARS`, runs native authentication, resolves root `fnox.toml` (expanding dotenv bundles in memory), unpacks `PREMISE_CI_SECRETS`, masks every secret with `::add-mask::`, and exports values to `$GITHUB_ENV`. Locally, `pm infra` commands inject root `fnox.toml` secrets into memory without overwriting shell variables and redact values from terminal output.
 
 ## Deployment and CI
 

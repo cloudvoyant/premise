@@ -436,3 +436,31 @@ func TestMiseDependencyManifestMerging(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeMiseConfigsComposesCycloTask(t *testing.T) {
+	t.Run("when shared and template mise.toml both declare cyclo", func(t *testing.T) {
+		shared, err := ExtractMiseConfig("shared", []byte("[tasks.cyclo]\nrun = 'echo shared-cyclo'\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected, err := ExtractMiseConfig("template", []byte("[tasks.cyclo]\nrun = 'echo project-cyclo'\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		merged, mergeErr := MergeMiseConfigs(shared, selected, "app", "registry:app", nil)
+
+		t.Run("it composes both cyclo commands instead of namespacing", func(t *testing.T) {
+			if mergeErr != nil {
+				t.Fatal(mergeErr)
+			}
+			want := []string{"echo shared-cyclo", "echo project-cyclo"}
+			if !reflect.DeepEqual(merged.Config.Tasks["cyclo"].Run, want) {
+				t.Fatalf("cyclo run = %#v, want %#v", merged.Config.Tasks["cyclo"].Run, want)
+			}
+			if len(merged.Notices) != 0 {
+				t.Fatalf("expected zero namespace notices, got %v", merged.Notices)
+			}
+		})
+	})
+}

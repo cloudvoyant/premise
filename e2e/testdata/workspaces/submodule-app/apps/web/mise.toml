@@ -1,0 +1,79 @@
+[tasks.build]
+shell = "bash -c"
+run = '''
+set -eu
+echo "build" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.test]
+shell = "bash -c"
+run = '''
+set -eu
+echo "test" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks."format:check"]
+shell = "bash -c"
+run = '''
+set -eu
+echo "format:check" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.lint]
+shell = "bash -c"
+run = '''
+set -eu
+echo "lint" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.cyclo]
+shell = "bash -c"
+run = '''
+set -eu
+echo "cyclo:override" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.migrate]
+shell = "bash -c"
+run = '''
+set -eu
+echo "migrate:${PM_ENV:-}" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.deploy]
+shell = "bash -c"
+run = '''
+set -eu
+echo "deploy:${PM_ENV:-}" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.health]
+shell = "bash -c"
+run = '''
+set -eu
+echo "health:${PM_ENV:-}" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.rollback]
+shell = "bash -c"
+run = '''
+set -eu
+echo "rollback:${PM_ENV:-}" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''
+
+[tasks.e2e]
+shell = "bash -c"
+run = '''
+set -eu
+echo "e2e:${PM_ENV:-}" >> "${PREMISE_TEST_EVENTS:-/dev/null}"
+:
+'''

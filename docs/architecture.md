@@ -335,7 +335,7 @@ Infrastructure setup and saved-state queries live in `libs/core/infra.go`. Appli
 
 `pm infra setup --pulumi-lang go` adds a client program and the missing manual deployment workflow to an existing workspace. `pm infra query` reads saved state for project tasks. `pm secrets pull` selects project tasks that use native fnox profiles and write their own env files. The [infrastructure module](modules/infrastructure.md) documents configuration and Go/TypeScript examples.
 
-The [Module Documentation](modules/README.md) index links one design document per major module, including API usage and implementation details. The detailed create-only generation and template-root merge design is documented in [Generation Architecture](generation.md). The focused merge policy remains in [ADR 0003](../adr/0003-template-root-merging.md).
+The [Module Documentation](modules/README.md) index links one design document per major module, including API usage and implementation details. The detailed create-only generation and template-root merge design is documented in [Generation Architecture](generation.md). The focused merge policy remains in [ADR 0003](../adr/0003-template-root-merging/ADR.md).
 
 ## References
 
@@ -356,6 +356,6 @@ The [Module Documentation](modules/README.md) index links one design document pe
 - [CI Module](modules/ci.md)
 - [Generation Architecture](generation.md)
 - [Infrastructure](infrastructure.md)
-- [ADR 0003: Focused template-root merge policies](../adr/0003-template-root-merging.md)
+- [ADR 0003: Focused template-root merge policies](../adr/0003-template-root-merging/ADR.md)
 - [Mise configuration](https://mise.jdx.dev/configuration.html)
 - [GitHub Actions](https://docs.github.com/en/actions)

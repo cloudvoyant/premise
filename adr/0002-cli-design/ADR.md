@@ -14,7 +14,7 @@ What are the commands, and what is the short form?
 
 - Generated task scripts contain the command text, so length costs real bytes and real typing.
 - Non-interactive callers run most invocations, so a convenience that works only at a prompt is the wrong default.
-- Every command must name a concept from [ADR-0001](0001-core-concepts.md). A verb without a concept is surface area without meaning.
+- Every command must name a concept from [ADR-0001](../0001-core-concepts/ADR.md). A verb without a concept is surface area without meaning.
 - Selection must work the same way in every command, or each command grows its own filter dialect.
 
 ## Considered Options
@@ -146,5 +146,5 @@ State the scope in every command that writes. `update` takes one object. premise
 
 ## Links
 
-- Refines [ADR-0001](0001-core-concepts.md), which defines every concept the commands name
+- Refines [ADR-0001](../0001-core-concepts/ADR.md), which defines every concept the commands name
 - [mise tasks](https://mise.jdx.dev/tasks/), the execution surface these commands call

@@ -629,3 +629,96 @@ func TestProjectAutoDiscoveryAndOverrides(t *testing.T) {
 		})
 	})
 }
+
+func TestGlobalConfigAndConventionBackend(t *testing.T) {
+	t.Run("when setting and loading global configuration values", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "premise", "config.yaml")
+		t.Setenv("PREMISE_CONFIG", cfgPath)
+		t.Setenv("PM_BACKEND_PROVIDER", "")
+		t.Setenv("PM_BACKEND_GCP_PROJECT", "")
+		t.Setenv("GCP_PROJECT", "")
+		t.Setenv("PM_BACKEND_GCP_ACCOUNT", "")
+		t.Setenv("PM_BACKEND_GCP_LOCATION", "")
+		t.Setenv("PM_BACKEND_GCP_CI_SERVICE_ACCOUNT", "")
+		t.Setenv("GCP_SERVICE_ACCOUNT", "")
+
+		for key, val := range map[string]string{
+			"backend.provider":               "gcp",
+			"backend.gcp.account":            "ops@cloudvoyant.com",
+			"backend.gcp.project":            "devops-466002",
+			"backend.gcp.location":           "US",
+			"backend.gcp.ci_service_account": "deploy@devops-466002.iam.gserviceaccount.com",
+		} {
+			if err := SetGlobalConfigValue(cfgPath, key, val); err != nil {
+				t.Fatalf("set %s: %v", key, err)
+			}
+		}
+
+		loaded, err := LoadGlobalConfig()
+
+		t.Run("it persists and reloads provider, account, project, and CI SA", func(t *testing.T) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Backend.Provider != "gcp" || loaded.Backend.GCP == nil {
+				t.Fatalf("unexpected backend: %#v", loaded.Backend)
+			}
+			if loaded.Backend.GCP.Account != "ops@cloudvoyant.com" || loaded.Backend.GCP.Project != "devops-466002" {
+				t.Fatalf("unexpected gcp config: %#v", loaded.Backend.GCP)
+			}
+			if loaded.Backend.GCP.CIServiceAccount != "deploy@devops-466002.iam.gserviceaccount.com" {
+				t.Fatalf("unexpected ci SA: %#v", loaded.Backend.GCP)
+			}
+		})
+
+		t.Run("it rejects unknown configuration keys", func(t *testing.T) {
+			if err := SetGlobalConfigValue(cfgPath, "backend.unknown", "x"); err == nil {
+				t.Fatal("expected error for unknown key")
+			}
+		})
+	})
+
+	t.Run("when deriving convention backend URL from workspace.name", func(t *testing.T) {
+		manifest := NewManifest("Difflab.IO")
+		global := GlobalConfig{
+			Backend: GlobalBackendConfig{
+				Provider: "gcp",
+				GCP: &GlobalGCPConfig{
+					Project: "devops-466002",
+				},
+			},
+		}
+
+		urlVal, ok, err := ResolveWorkspaceBackendURL(manifest, global)
+
+		t.Run("it derives gs://<project>-premise-<workspace-slug>", func(t *testing.T) {
+			if err != nil || !ok {
+				t.Fatalf("got (%q, %v, %v)", urlVal, ok, err)
+			}
+			if urlVal != "gs://devops-466002-premise-difflab-io" {
+				t.Fatalf("url = %q", urlVal)
+			}
+		})
+
+		t.Run("it truncates names exceeding 63 GCS characters with a stable hash suffix", func(t *testing.T) {
+			longManifest := NewManifest("very-long-workspace-name-that-would-otherwise-exceed-sixty-three-chars")
+			longURL, longOK, longErr := ResolveWorkspaceBackendURL(longManifest, global)
+			if longErr != nil || !longOK {
+				t.Fatalf("got (%q, %v, %v)", longURL, longOK, longErr)
+			}
+			bucket := strings.TrimPrefix(longURL, "gs://")
+			if len(bucket) > 63 {
+				t.Fatalf("bucket length %d exceeds 63: %s", len(bucket), bucket)
+			}
+		})
+
+		t.Run("it fails when gcp provider is set without a project", func(t *testing.T) {
+			_, _, missErr := ResolveWorkspaceBackendURL(manifest, GlobalConfig{
+				Backend: GlobalBackendConfig{Provider: "gcp"},
+			})
+			if missErr == nil || !strings.Contains(missErr.Error(), "backend.gcp.project") {
+				t.Fatalf("expected project error, got: %v", missErr)
+			}
+		})
+	})
+}

@@ -27,19 +27,31 @@ export function installPmShim(h: PremiseHarness, dirName = "pm-bin"): Promise<st
   });
 }
 
-/** Install a replay-mode `gcloud` shim that writes an external_account ADC file from CI_OIDC_TOKEN_FILE. */
+/** Install a replay-mode `gcloud` shim that writes an external_account ADC file from file or URL OIDC flags. */
 export function installGcloudOidcReplayShim(h: PremiseHarness): Promise<string> {
   return installCommandShims(h.outputDir, "gcloud-shim", {
     gcloud: `#!/bin/sh
 set -eu
 out=""
+src_file=""
+src_url=""
+src_type=""
+src_field=""
 for arg in "$@"; do
   case "$arg" in
     --output-file=*) out="\${arg#--output-file=}" ;;
+    --credential-source-file=*) src_file="\${arg#--credential-source-file=}" ;;
+    --credential-source-url=*) src_url="\${arg#--credential-source-url=}" ;;
+    --credential-source-type=*) src_type="\${arg#--credential-source-type=}" ;;
+    --credential-source-field-name=*) src_field="\${arg#--credential-source-field-name=}" ;;
   esac
 done
 [ -n "$out" ]
-printf '{"type":"external_account","credential_source":{"file":"%s"}}\n' "$CI_OIDC_TOKEN_FILE" > "$out"
+if [ -n "$src_url" ]; then
+  printf '{"type":"external_account","credential_source":{"url":"%s","format":{"type":"%s","subject_token_field_name":"%s"}}}\n' "$src_url" "$src_type" "$src_field" > "$out"
+else
+  printf '{"type":"external_account","credential_source":{"file":"%s"}}\n' "$src_file" > "$out"
+fi
 `,
   });
 }

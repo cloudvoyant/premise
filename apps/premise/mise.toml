@@ -29,6 +29,9 @@ run = "golangci-lint run"
 [tasks."lint:fix"]
 run = "golangci-lint run --fix"
 
+[tasks."cyclo"]
+run = "gocyclo -over 25 -ignore '_test\\.go$' ."
+
 [tasks."format"]
 run = "golangci-lint fmt"
 

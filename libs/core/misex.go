@@ -496,6 +496,9 @@ func mergeMiseTasks(shared, selected map[string]MiseTask, templateKind, registry
 }
 
 func isContractTask(contractTasks map[string]struct{}, name string) bool {
+	if name == "cyclo" {
+		return true
+	}
 	_, ok := contractTasks[name]
 	return ok
 }

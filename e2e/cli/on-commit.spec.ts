@@ -3,7 +3,7 @@
  * @module-tag cli
  * @module-tag on-commit
  */
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -390,4 +390,48 @@ describe("premise on-commit", { tags: ["e2e", "cli", "ci", "on-commit"] }, () =>
       });
     });
   }
+
+  describe(
+    "Given a workspace with .gitmodules and a project cyclo override",
+    { tags: ["replay"] },
+    () => {
+      describe("When running pm ci plan and pm run cyclo", () => {
+        const suite = useSuiteHarness("on_commit_submodules_and_cyclo", import.meta.filename);
+        let planWithSubmodules = "";
+        let planWithoutSubmodules = "";
+        let cycloEvents = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/submodule-app"), h.workspace);
+          await h.initGit("chore: initial submodule workspace", "v1.0.0");
+          const eventsFile = join(h.outputDir, "events-cyclo.log");
+          planWithSubmodules = (await h.pm(["ci", "plan", "--ci-output"])).stdout;
+          await h.pm(["run", "web:cyclo"], {
+            env: { PREMISE_TEST_EVENTS: eventsFile },
+          });
+          cycloEvents = await readFile(eventsFile, "utf8");
+          await rm(join(h.workspace, ".gitmodules"));
+          const manifest = await h.readFile("premise.yaml");
+          await h.writeFile("premise.yaml", manifest.split("      - project: sub-service")[0]);
+          planWithoutSubmodules = (await h.pm(["ci", "plan", "--ci-output"])).stdout;
+          await h.writeManifest();
+        });
+
+        it("It should emit has_submodules=true and submodules=recursive when .gitmodules is present", () => {
+          expect(planWithSubmodules).toContain("has_submodules=true\n");
+          expect(planWithSubmodules).toContain("submodules=recursive\n");
+        });
+
+        it("It should emit has_submodules=false and submodules=false when .gitmodules is absent", () => {
+          expect(planWithoutSubmodules).toContain("has_submodules=false\n");
+          expect(planWithoutSubmodules).toContain("submodules=false\n");
+        });
+
+        it("It should prefer the project cyclo override over backend defaults", () => {
+          expect(cycloEvents.trim()).toBe("cyclo:override");
+        });
+      });
+    },
+  );
 });

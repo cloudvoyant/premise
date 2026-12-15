@@ -218,3 +218,59 @@ func deploymentFailureFixture(t *testing.T) (string, string, DeployOptions) {
 	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return root, log, DeployOptions{InfraOptions: InfraOptions{Environment: "dev"}, Release: "A"}
 }
+
+func TestPlanMigrationsSubmoduleAndRootPathTolerance(t *testing.T) {
+	t.Run("when explicit deployment apps use path '.' or uninitialized submodule paths", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".gitmodules"), []byte("[submodule \"submodules/difflab\"]\n\tpath = submodules/difflab\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "infra", "env"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "infra", "env", "Pulumi.yaml"), []byte("name: env\nruntime: go\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "mise.toml"), []byte("monorepo_root = true\n[tasks.migrate]\nrun = 'true'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifest := NewManifest("sub-app")
+		manifest.Workspace.Infra = &Infrastructure{Backend: "gs://state"}
+		manifest.Workspace.Deployment = &Deployment{
+			Applications: []DeploymentApplication{
+				{
+					Project:  "root-app",
+					Path:     ".",
+					Migrate:  "migrate",
+					Health:   "health",
+					Rollback: "rollback",
+				},
+				{
+					Project:  "sub-web",
+					Path:     "submodules/difflab/apps/web",
+					Migrate:  "migrate",
+					Health:   "health",
+					Rollback: "rollback",
+				},
+			},
+		}
+		if err := SaveManifest(filepath.Join(root, ManifestFilename), manifest); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadManifest(filepath.Join(root, ManifestFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		groups, planErr := PlanMigrations(root, loaded)
+
+		t.Run("it plans migrations without failing on missing submodule directories", func(t *testing.T) {
+			if planErr != nil {
+				t.Fatal(planErr)
+			}
+			if len(groups) != 2 {
+				t.Fatalf("groups = %#v, want 2", groups)
+			}
+		})
+	})
+}

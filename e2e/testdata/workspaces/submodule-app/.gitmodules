@@ -1,0 +1,3 @@
+[submodule "submodules/vendor"]
+	path = submodules/vendor
+	url = https://example.invalid/vendor.git

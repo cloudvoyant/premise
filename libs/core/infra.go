@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,7 +81,7 @@ func ResolveInfrastructure(root string, options InfraOptions) (InfraResolution, 
 	}
 	env := options.Environment
 	settings := infra.Environments[env]
-	name, backendURL, err := resolveInfraBackend(infra, settings, options.Backend)
+	name, backendURL, err := resolveInfraBackend(manifest, infra, settings, options.Backend)
 	if err != nil {
 		return InfraResolution{}, err
 	}
@@ -120,6 +121,72 @@ func ResolveInfrastructure(root string, options InfraOptions) (InfraResolution, 
 	}, nil
 }
 
+// AuthResult contains environment variables and secret values to mask in CI logs.
+type AuthResult struct {
+	Env    map[string]string
+	Masked []string
+}
+
+// StateBackendEnsureOptions controls automatic remote state bucket provisioning.
+type StateBackendEnsureOptions struct {
+	BackendURL string
+	CreateOnly bool
+	AllowUnset bool
+}
+
+// EnsureWorkspaceStateBackend resolves the workspace state backend URL and provisions it when supported.
+func EnsureWorkspaceStateBackend(ctx context.Context, root string, opts StateBackendEnsureOptions, stdin io.Reader, stdout, stderr io.Writer) (string, error) {
+	manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
+	if err != nil {
+		return "", err
+	}
+	global, err := LoadGlobalConfig()
+	if err != nil {
+		return "", err
+	}
+	backendURL := strings.TrimSpace(opts.BackendURL)
+	if backendURL == "" {
+		if manifest.Workspace.Infra != nil && isDirectBackendURL(manifest.Workspace.Infra.Backend) {
+			backendURL = manifest.Workspace.Infra.Backend
+		} else if envURL := strings.TrimSpace(os.Getenv("PULUMI_BACKEND_URL")); isDirectBackendURL(envURL) {
+			backendURL = envURL
+		} else {
+			derived, ok, deriveErr := ResolveWorkspaceBackendURL(manifest, global)
+			if deriveErr != nil {
+				return "", deriveErr
+			}
+			if ok {
+				backendURL = derived
+			}
+		}
+	}
+	if backendURL == "" {
+		if opts.AllowUnset {
+			if stderr != nil {
+				fmt.Fprintln(stderr, "No global backend configured; run `pm config set backend.provider gcp` and `pm config set backend.gcp.project <project>` or declare workspace.infra.backend before applying.")
+			}
+			return "", nil
+		}
+		return "", errors.New("no state backend configured; run pm config set backend.provider gcp or set workspace.infra.backend")
+	}
+	parsed, err := url.Parse(backendURL)
+	if err != nil {
+		return "", fmt.Errorf("parse backend URL: %w", err)
+	}
+	provider, ok := providers.BackendProvider(parsed.Scheme)
+	if !ok {
+		return backendURL, nil
+	}
+	spec := buildStateBackendSpec(backendURL, global, opts.CreateOnly)
+	if parsed.Scheme == "gs" && strings.TrimSpace(spec.Project) == "" {
+		return backendURL, nil
+	}
+	if err := provider.EnsureStateBackend(ctx, root, spec, stdin, stdout, stderr); err != nil {
+		return "", err
+	}
+	return backendURL, nil
+}
+
 // RunInfra executes a provider-neutral operation with explicit backend and stack.
 func RunInfra(ctx context.Context, root, operation string, options InfraOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := EnsureInfrastructureEnvironment(root, runningInCI()); err != nil {
@@ -129,10 +196,27 @@ func RunInfra(ctx context.Context, root, operation string, options InfraOptions,
 	if err != nil {
 		return err
 	}
+	if operation == "apply" {
+		if _, err := EnsureWorkspaceStateBackend(ctx, root, StateBackendEnsureOptions{
+			BackendURL: resolution.BackendURL,
+			CreateOnly: true,
+		}, stdin, stdout, stderr); err != nil {
+			return err
+		}
+	}
+	extraEnv, secretValues, err := localInfraSecrets(ctx, root, options.Environment)
+	if err != nil {
+		return err
+	}
 	if stderr != nil {
 		fmt.Fprintf(stderr, "Infrastructure %s: %s stack=%s backend=%s (%s)\n", operation, resolution.ProjectName, resolution.Stack, resolution.BackendName, resolution.BackendURL)
 	}
-	runner := infraCommandRunner{stdin: stdin, stdout: stdout, stderr: stderr}
+	runner := infraCommandRunner{
+		stdin:   stdin,
+		stdout:  stdout,
+		stderr:  stderr,
+		secrets: secretValues,
+	}
 	if operation == "destroy" && strings.HasPrefix(resolution.Stack, "preview-") {
 		exists, err := stackExists(ctx, runner, resolution)
 		if err != nil {
@@ -142,7 +226,7 @@ func RunInfra(ctx context.Context, root, operation string, options InfraOptions,
 			return nil
 		}
 	}
-	return executeInfra(ctx, runner, resolution, operation, options.Yes, nil)
+	return executeInfra(ctx, runner, resolution, operation, options.Yes, extraEnv)
 }
 
 // ResolveStackName returns the Pulumi stack name for an environment and preview branch.
@@ -288,11 +372,29 @@ func QueryInfrastructure(ctx context.Context, root string, options InfraOptions,
 }
 
 // InfrastructureExists reports whether the selected stack has saved application resources.
-// Missing and initialized-but-empty stacks both require a first infrastructure apply.
+// Missing backends, missing stacks, and initialized-but-empty stacks all return false.
 func InfrastructureExists(ctx context.Context, root string, options InfraOptions, stderr io.Writer) (bool, error) {
 	destination, err := ResolveInfrastructure(root, options)
 	if err != nil {
 		return false, err
+	}
+	if parsed, parseErr := url.Parse(destination.BackendURL); parseErr == nil {
+		if provider, ok := providers.BackendProvider(parsed.Scheme); ok {
+			global, cfgErr := LoadGlobalConfig()
+			if cfgErr != nil {
+				return false, cfgErr
+			}
+			spec := buildStateBackendSpec(destination.BackendURL, global, true)
+			if parsed.Scheme != "gs" || strings.TrimSpace(spec.Project) != "" {
+				exists, checkErr := provider.StateBackendExists(ctx, root, spec)
+				if checkErr != nil {
+					return false, checkErr
+				}
+				if !exists {
+					return false, nil
+				}
+			}
+		}
 	}
 	var output bytes.Buffer
 	runner := infraCommandRunner{stdout: &output, stderr: stderr, private: true}
@@ -327,13 +429,40 @@ func InfrastructureExists(ctx context.Context, root string, options InfraOptions
 	return false, nil
 }
 
-// PrepareInfrastructure installs program dependencies and selects the configured stack.
+// PrepareInfrastructure provisions a missing backend bucket, installs dependencies, and selects the stack.
 func PrepareInfrastructure(ctx context.Context, root string, options InfraOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	destination, err := ResolveInfrastructure(root, options)
 	if err != nil {
 		return err
 	}
-	return prepareInfrastructure(ctx, destination, infraCommandRunner{stdin: stdin, stdout: stdout, stderr: stderr}, nil)
+	if _, err := EnsureWorkspaceStateBackend(ctx, root, StateBackendEnsureOptions{
+		BackendURL: destination.BackendURL,
+		CreateOnly: true,
+	}, stdin, stdout, stderr); err != nil {
+		return err
+	}
+	extraEnv, secretValues, err := localInfraSecrets(ctx, root, options.Environment)
+	if err != nil {
+		return err
+	}
+	environment := map[string]string{
+		"PM_ENV":             options.Environment,
+		"PM_BRANCH":          options.Branch,
+		"PM_STACK":           destination.Stack,
+		"PULUMI_BACKEND_URL": destination.BackendURL,
+	}
+	for key, value := range extraEnv {
+		if _, exists := environment[key]; !exists {
+			environment[key] = value
+		}
+	}
+	runner := infraCommandRunner{
+		stdin:   stdin,
+		stdout:  stdout,
+		stderr:  stderr,
+		secrets: secretValues,
+	}
+	return prepareInfrastructure(ctx, destination, runner, environment)
 }
 
 // EnsureInfrastructureEnvironment checks declared providers before infrastructure work.
@@ -350,6 +479,79 @@ func EnsureInfrastructureEnvironment(root string, ci bool) error {
 		}
 	}
 	return nil
+}
+
+// AuthenticateInfrastructureWithSecrets unpacks PM_CI_VARS, runs native provider authentication,
+// resolves root fnox.toml, and unpacks PREMISE_CI_SECRETS in memory.
+func AuthenticateInfrastructureWithSecrets(ctx context.Context, root string, ci bool, env string, stdin io.Reader, stdout, stderr io.Writer) (AuthResult, error) {
+	if !ci {
+		values, err := AuthenticateInfrastructure(ctx, root, false, stdin, stdout, stderr)
+		if err != nil {
+			return AuthResult{}, err
+		}
+		return AuthResult{Env: values}, nil
+	}
+	result := AuthResult{
+		Env: map[string]string{},
+	}
+	ciVars, err := parsePMCIRuntimeVars(os.Getenv("PM_CI_VARS"))
+	if err != nil {
+		return AuthResult{}, err
+	}
+	restoreEnv := applyTempEnv(ciVars)
+	defer restoreEnv()
+	for key, value := range ciVars {
+		result.Env[key] = value
+	}
+
+	prevCreds := os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
+	authEnv, err := AuthenticateInfrastructure(ctx, root, true, stdin, stdout, stderr)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	completed := false
+	var createdAuthDir string
+	if credPath := authEnv["GOOGLE_APPLICATION_CREDENTIALS"]; credPath != "" && credPath != prevCreds && strings.Contains(filepath.Base(filepath.Dir(credPath)), "premise-gcp-auth-") {
+		createdAuthDir = filepath.Dir(credPath)
+	}
+	defer func() {
+		if !completed && createdAuthDir != "" {
+			os.RemoveAll(createdAuthDir)
+		}
+	}()
+	for key, value := range authEnv {
+		result.Env[key] = value
+	}
+
+	extraEnv := make([]string, 0, len(result.Env))
+	for key, value := range result.Env {
+		extraEnv = append(extraEnv, key+"="+value)
+	}
+	fnoxSecrets, err := ResolveRootInfraSecrets(ctx, root, env, extraEnv)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	maskedSet := map[string]bool{}
+	addSecret := func(key, value string) {
+		result.Env[key] = value
+		if value != "" && !maskedSet[value] {
+			maskedSet[value] = true
+			result.Masked = append(result.Masked, value)
+		}
+	}
+	for _, key := range sortedKeys(fnoxSecrets) {
+		addSecret(key, fnoxSecrets[key])
+	}
+
+	bundledSecrets, err := parsePremiseCISecrets(os.Getenv("PREMISE_CI_SECRETS"))
+	if err != nil {
+		return AuthResult{}, err
+	}
+	for _, key := range sortedKeys(bundledSecrets) {
+		addSecret(key, bundledSecrets[key])
+	}
+	completed = true
+	return result, nil
 }
 
 // AuthenticateInfrastructure prepares native credentials, then the optional root fallback.
@@ -482,6 +684,9 @@ func InitializeWorkspaceWithInfrastructure(ctx context.Context, root string, sca
 	if err := commitInfrastructureWorkspace(root, stage, map[string][]byte{"mise.toml": originalMise}); err != nil {
 		return "", err
 	}
+	if _, err := EnsureWorkspaceStateBackend(ctx, root, StateBackendEnsureOptions{AllowUnset: true}, stdin, stdout, stderr); err != nil {
+		return "", err
+	}
 	return filepath.Join(root, ManifestFilename), nil
 }
 
@@ -564,7 +769,11 @@ func SetupInfrastructure(ctx context.Context, root string, scaffold WorkspaceSca
 	if err := ensureWorkflowAssets(stage, missing); err != nil {
 		return err
 	}
-	return commitInfrastructureWorkspace(root, stage, originals)
+	if err := commitInfrastructureWorkspace(root, stage, originals); err != nil {
+		return err
+	}
+	_, err = EnsureWorkspaceStateBackend(ctx, root, StateBackendEnsureOptions{AllowUnset: true}, stdin, stdout, stderr)
+	return err
 }
 
 // Private helpers ------------------------------------------------------------
@@ -680,7 +889,7 @@ func prepareInfrastructure(ctx context.Context, destination InfraResolution, run
 	return executeInfra(ctx, runner, destination, "init", true, environment)
 }
 
-func resolveInfraBackend(infra *Infrastructure, settings InfraEnvironment, override string) (string, string, error) {
+func resolveInfraBackend(manifest Config, infra *Infrastructure, settings InfraEnvironment, override string) (string, string, error) {
 	selected := override
 	if selected == "" {
 		selected = settings.Backend
@@ -690,17 +899,26 @@ func resolveInfraBackend(infra *Infrastructure, settings InfraEnvironment, overr
 	}
 	if selected == "" {
 		envURL := os.Getenv("PULUMI_BACKEND_URL")
-		if envURL == "" {
-			return "", "", fmt.Errorf("set PULUMI_BACKEND_URL or declare an infrastructure backend")
+		if envURL != "" {
+			direct := InfraBackend{
+				URL:        envURL,
+				AllowLocal: true,
+			}
+			if err := validateBackend(direct); err != nil {
+				return "", "", err
+			}
+			return "environment", envURL, nil
 		}
-		direct := InfraBackend{
-			URL:        envURL,
-			AllowLocal: true,
-		}
-		if err := validateBackend(direct); err != nil {
+		global, err := LoadGlobalConfig()
+		if err != nil {
 			return "", "", err
 		}
-		return "environment", envURL, nil
+		if conventionURL, ok, err := ResolveWorkspaceBackendURL(manifest, global); err != nil {
+			return "", "", err
+		} else if ok {
+			return "convention", conventionURL, nil
+		}
+		return "", "", fmt.Errorf("set PULUMI_BACKEND_URL, configure global backend via pm config set, or declare workspace.infra.backend")
 	}
 	if isDirectBackendURL(selected) {
 		direct := InfraBackend{
@@ -723,6 +941,20 @@ func resolveInfraBackend(infra *Infrastructure, settings InfraEnvironment, overr
 		return "", "", err
 	}
 	return selected, backend.URL, nil
+}
+
+func buildStateBackendSpec(backendURL string, global GlobalConfig, createOnly bool) providers.StateBackendSpec {
+	spec := providers.StateBackendSpec{
+		URL:        backendURL,
+		CreateOnly: createOnly,
+	}
+	if global.Backend.GCP != nil {
+		spec.Account = global.Backend.GCP.Account
+		spec.Project = global.Backend.GCP.Project
+		spec.Location = global.Backend.GCP.Location
+		spec.CIServiceAccount = global.Backend.GCP.CIServiceAccount
+	}
+	return spec
 }
 
 func infrastructureProviderNames(root string) ([]string, error) {
@@ -774,6 +1006,10 @@ func resolvedInfraProviders(root string, manifest Config) []string {
 	if infra != nil || hasEnv || hasShared {
 		if envURL := os.Getenv("PULUMI_BACKEND_URL"); isDirectBackendURL(envURL) {
 			add(inferInfraProviderFromBackendURL(envURL))
+		} else if global, err := LoadGlobalConfig(); err == nil {
+			if conventionURL, ok, err := ResolveWorkspaceBackendURL(manifest, global); err == nil && ok {
+				add(inferInfraProviderFromBackendURL(conventionURL))
+			}
 		}
 	}
 	return result
@@ -788,6 +1024,108 @@ func inferInfraProviderFromBackendURL(rawURL string) string {
 
 func runningInCI() bool {
 	return os.Getenv("CI") == "true" || os.Getenv("GITHUB_ACTIONS") == "true" || os.Getenv("GITLAB_CI") == "true"
+}
+
+func localInfraSecrets(ctx context.Context, root, env string) (map[string]string, map[string]string, error) {
+	if runningInCI() {
+		return nil, nil, nil
+	}
+	resolved, err := ResolveRootInfraSecrets(ctx, root, env, nil)
+	if err != nil || len(resolved) == 0 {
+		return nil, nil, err
+	}
+	extraEnv := map[string]string{}
+	secretValues := map[string]string{}
+	for key, value := range resolved {
+		if value != "" {
+			secretValues[key] = value
+		}
+		if _, exists := os.LookupEnv(key); !exists {
+			extraEnv[key] = value
+		}
+	}
+	return extraEnv, secretValues, nil
+}
+
+func parsePMCIRuntimeVars(raw string) (map[string]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	decoded := map[string]any{}
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+		return nil, fmt.Errorf("parse PM_CI_VARS JSON: %w", err)
+	}
+	values := make(map[string]string, len(decoded))
+	for key, val := range decoded {
+		if err := validateEnvKey(key); err != nil {
+			return nil, fmt.Errorf("PM_CI_VARS %w", err)
+		}
+		switch typed := val.(type) {
+		case nil:
+			continue
+		case string:
+			values[key] = typed
+		case bool, float64:
+			values[key] = fmt.Sprint(typed)
+		default:
+			encoded, err := json.Marshal(typed)
+			if err != nil {
+				return nil, fmt.Errorf("encode PM_CI_VARS[%q]: %w", key, err)
+			}
+			values[key] = string(encoded)
+		}
+	}
+	return values, nil
+}
+
+func parsePremiseCISecrets(raw string) (map[string]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	decoded := map[string]string{}
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+		return nil, fmt.Errorf("parse PREMISE_CI_SECRETS JSON: %w", err)
+	}
+	expanded := expandDotenvMap(decoded)
+	for key := range expanded {
+		if err := validateEnvKey(key); err != nil {
+			return nil, fmt.Errorf("PREMISE_CI_SECRETS %w", err)
+		}
+	}
+	return expanded, nil
+}
+
+func applyTempEnv(values map[string]string) func() {
+	if len(values) == 0 {
+		return func() {}
+	}
+	type saved struct {
+		value  string
+		exists bool
+	}
+	previous := map[string]saved{}
+	for key, value := range values {
+		oldVal, exists := os.LookupEnv(key)
+		if exists && oldVal != "" {
+			continue
+		}
+		previous[key] = saved{
+			value:  oldVal,
+			exists: exists,
+		}
+		_ = os.Setenv(key, value)
+	}
+	return func() {
+		for key, item := range previous {
+			if item.exists {
+				_ = os.Setenv(key, item.value)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		}
+	}
 }
 
 type infraRunner interface {

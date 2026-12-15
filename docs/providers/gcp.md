@@ -48,9 +48,9 @@ GCP_SERVICE_ACCOUNT = "deploy@PROJECT.iam.gserviceaccount.com"
 
 The generic workflow runs `mise exec -- pm infra auth --ci --env-file "$GITHUB_ENV"`. Mise supplies the provider configuration. OAuth supplies the short-lived deployment credentials. For an existing credential file, supply `GOOGLE_APPLICATION_CREDENTIALS` through the runner environment or a private Mise env file. Never commit credential contents.
 
-Premise accepts existing ADC or creates credentials from the runner identity. On GitHub, it requests the runner's identity token directly. No Google auth action is required. Grant the job `id-token: write`. Other CI systems supply `CI_OIDC_TOKEN_FILE` with the configured audience.
+Premise accepts existing ADC when WIF variables are unset, or creates auto-refreshing credentials when `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` are set (ignoring stale `GOOGLE_APPLICATION_CREDENTIALS`). On GitHub Actions, Premise configures URL-sourced `external_account` credentials (`--credential-source-url`, `--credential-source-headers`, `--credential-source-type=json`, `--credential-source-field-name=value`) so tokens refresh automatically across long deployments. Grant the job `id-token: write`. Other CI systems supply `CI_OIDC_TOKEN_FILE` to preserve `--credential-source-file`.
 
-Premise calls `gcloud iam workload-identity-pools create-cred-config`. It writes private temporary files and returns the two standard credential paths. Keep these files outside source control, caches, and artifacts. Remove them when the job finishes.
+Premise calls `gcloud iam workload-identity-pools create-cred-config` (redacting `ACTIONS_ID_TOKEN_REQUEST_TOKEN` in any error output). It writes private temporary files and returns the two standard credential paths. Keep these files outside source control, caches, and artifacts. Remove them when the job finishes.
 
 ## Variables
 

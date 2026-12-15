@@ -556,3 +556,44 @@ func goArtifactFixture(t *testing.T, applications bool) string {
 }
 
 func boolPointer(value bool) *bool { return &value }
+
+func TestGoStaticAnalysisDefaults(t *testing.T) {
+	t.Run("when a Go project has no committed .golangci.yml", func(t *testing.T) {
+		root := t.TempDir()
+		writePackageFixtureFile(t, root, "apps/api/main.go", "package main\nfunc main() {}\n")
+
+		defaults, ok, err := (Go{}).StaticAnalysisDefaults(root, "apps/api")
+
+		t.Run("it supplies Go tools, fallback .golangci.yml, and default hooks including cyclo", func(t *testing.T) {
+			if err != nil || !ok {
+				t.Fatalf("got (%v, %v)", ok, err)
+			}
+			if defaults.Tools["golangci-lint"] == "" || defaults.Tools["go:github.com/fzipp/gocyclo/cmd/gocyclo"] == "" {
+				t.Fatalf("missing Go tools: %#v", defaults.Tools)
+			}
+			if defaults.FallbackFiles[".golangci.yml"] == "" {
+				t.Fatal("missing fallback .golangci.yml")
+			}
+			if !strings.Contains(defaults.Commands["cyclo"], "gocyclo -over") {
+				t.Fatalf("unexpected cyclo command: %q", defaults.Commands["cyclo"])
+			}
+		})
+	})
+
+	t.Run("when a workspace commits .golangci.yml", func(t *testing.T) {
+		root := t.TempDir()
+		writePackageFixtureFile(t, root, ".golangci.yml", "version: \"2\"\n")
+		writePackageFixtureFile(t, root, "apps/api/main.go", "package main\nfunc main() {}\n")
+
+		defaults, ok, err := (Go{}).StaticAnalysisDefaults(root, "apps/api")
+
+		t.Run("it omits fallback .golangci.yml so the committed file wins", func(t *testing.T) {
+			if err != nil || !ok {
+				t.Fatalf("got (%v, %v)", ok, err)
+			}
+			if len(defaults.FallbackFiles) != 0 {
+				t.Fatalf("expected no fallback files, got: %#v", defaults.FallbackFiles)
+			}
+		})
+	})
+}

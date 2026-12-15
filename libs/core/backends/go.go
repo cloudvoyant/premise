@@ -26,6 +26,32 @@ func (Go) Ecosystem() string         { return "go" }
 func (Go) SupportsPackages() bool    { return true }
 func (Go) PublishesFromGitTag() bool { return true }
 
+// StaticAnalysisDefaults supplies Go linter tools, fallback .golangci.yml, and default hooks.
+func (Go) StaticAnalysisDefaults(root, projectPath string) (core.StaticAnalysisDefaults, bool, error) {
+	dir := filepath.Join(root, filepath.FromSlash(projectPath))
+	if !directoryHasGoFiles(dir) {
+		return core.StaticAnalysisDefaults{}, false, nil
+	}
+	fallback := map[string]string{}
+	if !anyFileExists(dir, root, ".golangci.yml", ".golangci.yaml") {
+		fallback[".golangci.yml"] = "version: \"2\"\nlinters:\n  default: standard\n"
+	}
+	return core.StaticAnalysisDefaults{
+		Tools: map[string]string{
+			"golangci-lint": "2.15.0",
+			"go:github.com/fzipp/gocyclo/cmd/gocyclo": "0.6.0",
+		},
+		FallbackFiles: fallback,
+		Commands: map[string]string{
+			"format":       "golangci-lint fmt",
+			"format:check": "golangci-lint fmt --diff",
+			"lint":         "golangci-lint run ./...",
+			"lint:fix":     "golangci-lint run --fix ./...",
+			"cyclo":        `gocyclo -over "${PM_CYCLO_OVER:-15}" -ignore '_test\.go$' .`,
+		},
+	}, true, nil
+}
+
 func (Go) GetPackageMetadata(root string, target core.Template) (core.PackageMetadata, bool, error) {
 	workspace, found, err := extensions.ReadGoModule(root)
 	if err != nil || !found {
@@ -486,4 +512,40 @@ func mergeGoModuleManifests(request core.PackageGenerationContext, source extens
 		return nil, err
 	}
 	return core.MergeManifestDependencies(Go{}, "go.mod", sourceData, data, request.ResolveConflict)
+}
+
+func directoryHasGoFiles(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if name == ".git" || name == "node_modules" || name == "vendor" || name == "dist" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(entry.Name(), ".go") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func anyFileExists(projectDir, root string, names ...string) bool {
+	for _, dir := range []string{projectDir, root} {
+		if dir == "" {
+			continue
+		}
+		for _, name := range names {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }

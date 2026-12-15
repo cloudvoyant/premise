@@ -98,14 +98,50 @@ export async function destroyPulumiStack(options: {
   }
 }
 
+export interface GcsBucketMetadata {
+  name?: string;
+  versioning_enabled?: boolean;
+  uniform_bucket_level_access?: boolean;
+  public_access_prevention?: string;
+}
+
+export async function describeGcsBucket(
+  bucketUrl: string,
+  cwd: string,
+): Promise<GcsBucketMetadata> {
+  const normalized = bucketUrl.startsWith("gs://") ? bucketUrl : `gs://${bucketUrl}`;
+  const res = await execProcess(
+    "gcloud",
+    ["storage", "buckets", "describe", normalized, "--format=json"],
+    { cwd, env: process.env, timeoutMs: 30_000 },
+  );
+  if (res.code !== 0) {
+    throw new Error(`Failed to describe ${normalized}: ${res.combined}`);
+  }
+  return JSON.parse(res.stdout) as GcsBucketMetadata;
+}
+
+export async function deleteGcsBucketRecursive(bucketUrl: string, cwd: string): Promise<void> {
+  const normalized = bucketUrl.startsWith("gs://") ? bucketUrl : `gs://${bucketUrl}`;
+  const res = await execProcess("gcloud", ["storage", "rm", "--recursive", normalized], {
+    cwd,
+    env: process.env,
+    timeoutMs: 60_000,
+  });
+  if (res.code !== 0 && !res.combined.includes("404") && !res.combined.includes("not found")) {
+    throw new Error(`Failed to delete bucket ${normalized}: ${res.combined}`);
+  }
+}
+
 export async function assertGcsBucketDeleted(bucket: string, cwd: string): Promise<void> {
-  const res = await execProcess("gcloud", ["storage", "buckets", "describe", `gs://${bucket}`], {
+  const normalized = bucket.startsWith("gs://") ? bucket : `gs://${bucket}`;
+  const res = await execProcess("gcloud", ["storage", "buckets", "describe", normalized], {
     cwd,
     env: process.env,
     timeoutMs: 30_000,
   });
   if (res.code === 0 || !res.combined.includes("404")) {
-    throw new Error(`Expected bucket gs://${bucket} to be deleted (404), got: ${res.combined}`);
+    throw new Error(`Expected bucket ${normalized} to be deleted (404), got: ${res.combined}`);
   }
 }
 

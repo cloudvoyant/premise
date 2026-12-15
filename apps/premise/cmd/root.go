@@ -39,6 +39,7 @@ func Execute(miseTemplate string, assets ...core.WorkflowAsset) {
 func init() {
 	rootCmd.AddCommand(
 		CICommand(),
+		ConfigCommand(),
 		DeployCommand(),
 		E2ECommand(),
 		MigrateCommand(),
