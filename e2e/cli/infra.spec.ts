@@ -19,8 +19,14 @@ import { installGcloudOidcReplayShim } from "../../libs/testutils/shims.js";
 import {
   assertGcsBucketDeleted,
   assertSavedPulumiState,
+  deleteGcsBucketRecursive,
+  describeGcsBucket,
+  destroyPulumiStack,
   readGcsBucketLabel,
+  resolveLiveGcpConfig,
+  type GcsBucketMetadata,
 } from "../../libs/tsutils/gcsx.js";
+import { execProcess } from "../../libs/tsutils/process.js";
 
 // Fixtures -------------------------------------------------------------------
 
@@ -273,7 +279,208 @@ describe("premise infra", { tags: ["e2e", "cli", "infra", "pulumi"] }, () => {
           expect(showOutput).toContain("project: cloudvoyant-premise");
         });
       });
+
+      describe.skipIf(!isLiveOrRecordMode())(
+        "When provisioning a live convention GCS workspace backend via global config",
+        { tags: ["gcp", "live"] },
+        () => {
+          const suite = useSuiteHarness("live_global_convention_bucket", import.meta.filename, {
+            enabled: isLiveOrRecordMode(),
+          });
+          let conventionBucket = "";
+          let existsBeforeBucket = "";
+          let bucketMeta: GcsBucketMetadata = {};
+          let setupEnvLog = "";
+          let repeatApplyCode = -1;
+          let deletedVerified = false;
+
+          beforeAll(async () => {
+            const h = suite();
+            const { project } = resolveLiveGcpConfig();
+            const workspaceSlug = `e2e-state-${h.runId.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+            conventionBucket = `gs://${project}-premise-${workspaceSlug}`;
+            const configPath = join(h.outputDir, "global-premise.yaml");
+            const setupProbePath = join(h.outputDir, "setup-env.log");
+
+            const liveConfigEnv: Record<string, string | undefined> = {
+              PREMISE_CONFIG: configPath,
+              PULUMI_BACKEND_URL: "",
+              PULUMI_CONFIG_PASSPHRASE: "",
+              PM_BACKEND_PROVIDER: "",
+              PM_BACKEND_GCP_PROJECT: "",
+              GCP_PROJECT: "",
+              PM_BACKEND_GCP_ACCOUNT: "",
+              PM_BACKEND_GCP_LOCATION: "",
+              PM_BACKEND_GCP_CI_SERVICE_ACCOUNT: "",
+              GCP_SERVICE_ACCOUNT: "",
+              PM_BRANCH: "",
+            };
+
+            await h.pm(["config", "set", "backend.provider", "gcp"], { env: liveConfigEnv });
+            await h.pm(["config", "set", "backend.gcp.project", project], { env: liveConfigEnv });
+            await h.pm(["config", "set", "backend.gcp.location", "US"], { env: liveConfigEnv });
+
+            await h.pm(["init"], { env: liveConfigEnv });
+            const initialManifest = await h.readFile("premise.yaml");
+            await h.writeFile(
+              "premise.yaml",
+              initialManifest.replace(/^(\s*name:\s*).+$/m, `$1${workspaceSlug}`),
+            );
+            // Scaffold infra without global config first so we can verify pm infra exists on a missing bucket.
+            const noGlobalEnv = {
+              ...liveConfigEnv,
+              PREMISE_CONFIG: join(h.outputDir, "missing.yaml"),
+            };
+            await h.pm(["infra", "setup", "--pulumi-lang", "go"], { env: noGlobalEnv });
+            await h.writeFile(
+              "infra/env/mise.toml",
+              `[tasks.setup]\nrun = '''\nprintf "PM_ENV=%s\\nPM_BRANCH=%s\\nPM_STACK=%s\\nPULUMI_BACKEND_URL=%s\\n" "$PM_ENV" "$PM_BRANCH" "$PM_STACK" "$PULUMI_BACKEND_URL" > "${setupProbePath}"\nmise exec -- pulumi install --non-interactive\n'''\n`,
+            );
+            await h.initGit("chore: init convention backend workspace", "v1.0.0");
+
+            h.updateRemoteManifest({
+              gcpProject: project,
+              gcsBuckets: [conventionBucket],
+            });
+            h.registerRemoteCleanup(async () => {
+              await deleteGcsBucketRecursive(conventionBucket, h.workspace);
+            });
+
+            existsBeforeBucket = (
+              await h.pm(["infra", "exists", "--env", "dev"], { env: liveConfigEnv })
+            ).stdout.trim();
+
+            await h.pm(["infra", "setup", "--env", "dev"], { env: liveConfigEnv });
+            bucketMeta = await describeGcsBucket(conventionBucket, h.workspace);
+            setupEnvLog = await readFile(setupProbePath, "utf8");
+
+            await h.pm(["infra", "apply", "--env", "dev", "--yes"], { env: liveConfigEnv });
+            const secondApply = await h.pm(["infra", "apply", "--env", "dev", "--yes"], {
+              env: liveConfigEnv,
+            });
+            repeatApplyCode = secondApply.code ?? -1;
+
+            await destroyPulumiStack({
+              infraDir: join(h.workspace, "infra/env"),
+              stack: "dev",
+              backendUrl: conventionBucket,
+              env: h.env,
+            });
+            await deleteGcsBucketRecursive(conventionBucket, h.workspace);
+            await assertGcsBucketDeleted(conventionBucket, h.workspace);
+            deletedVerified = true;
+            await h.writeManifest();
+          });
+
+          it("It should report false from pm infra exists before the convention bucket exists", () => {
+            expect(existsBeforeBucket).toBe("false");
+          });
+
+          it("It should provision and harden the convention GCS bucket derived from workspace.name", () => {
+            expect(bucketMeta.versioning_enabled).toBe(true);
+            expect(bucketMeta.uniform_bucket_level_access).toBe(true);
+            expect(bucketMeta.public_access_prevention).toBe("enforced");
+          });
+
+          it("It should forward PM_ENV, PM_BRANCH, PM_STACK, and PULUMI_BACKEND_URL to the infra setup task", () => {
+            expect(setupEnvLog).toContain("PM_ENV=dev\n");
+            expect(setupEnvLog).toContain("PM_STACK=dev\n");
+            expect(setupEnvLog).toContain(`PULUMI_BACKEND_URL=${conventionBucket}\n`);
+          });
+
+          it("It should reuse the convention bucket cleanly on repeat apply and delete it in cleanup", () => {
+            expect(repeatApplyCode).toBe(0);
+            expect(deletedVerified).toBe(true);
+          });
+        },
+      );
     });
+
+    describe.skipIf(!isLiveOrRecordMode())(
+      "Given root fnox.toml backed by GCP Secret Manager locally",
+      { tags: ["gcp", "live"] },
+      () => {
+        describe("When running pm infra plan locally", () => {
+          const suite = useSuiteHarness("live_local_infra_fnox_redaction", import.meta.filename, {
+            enabled: isLiveOrRecordMode(),
+          });
+          let planCombined = "";
+          let cliLogText = "";
+
+          beforeAll(async () => {
+            const h = suite();
+            const ctx = await setupLiveInfraClient(h);
+
+            h.registerRemoteCleanup(async () => {
+              await execProcess(
+                "mise",
+                ["exec", "--", "pulumi", "stack", "rm", "--stack", "dev", "--yes", "--force"],
+                {
+                  cwd: join(h.workspace, "infra/env"),
+                  env: {
+                    ...h.env,
+                    PULUMI_BACKEND_URL: ctx.primaryBackend,
+                    PULUMI_CONFIG_PASSPHRASE: "",
+                  },
+                  timeoutMs: 60_000,
+                },
+              );
+            });
+
+            await h.writeFile(
+              "fnox.toml",
+              `[providers.gcp]
+type = "gcp-sm"
+project = "${ctx.gcpProject}"
+
+[providers.plain]
+type = "plain"
+
+[profiles.dev.secrets]
+GCP_LIVE_SECRET = { provider = "gcp", value = "premise-e2e-test-secret" }
+LOCAL_BUNDLE = { provider = "plain", value = "PREMISE_LOCAL_SECRET=local-fnox-super-secret\\nPREMISE_LOCAL_TAG=from-live-fnox" }
+`,
+              0o600,
+            );
+
+            // Log an injected diagnostic via Pulumi's logger to prove both live fnox injection and output redaction.
+            const mainGo = await h.readFile("infra/env/main.go");
+            await h.writeFile(
+              "infra/env/main.go",
+              mainGo.replace(
+                "pulumi.Run(func(ctx *pulumi.Context) error {",
+                'pulumi.Run(func(ctx *pulumi.Context) error {\n\t\t_ = ctx.Log.Info(fmt.Sprintf("FNOX_PROBE secret=%s gcp_len=%d gcp_raw=%s tag_len=%d tag=%s", os.Getenv("PREMISE_LOCAL_SECRET"), len(os.Getenv("GCP_LIVE_SECRET")), os.Getenv("GCP_LIVE_SECRET"), len(os.Getenv("PREMISE_LOCAL_TAG")), os.Getenv("PREMISE_LOCAL_TAG")), nil)',
+              ),
+            );
+
+            await h.pm(["infra", "setup", "--env", "dev"], {
+              env: { CI: "", GITHUB_ACTIONS: "", GITLAB_CI: "" },
+            });
+            const planRes = await h.pm(["infra", "plan", "--env", "dev"], {
+              env: { CI: "", GITHUB_ACTIONS: "", GITLAB_CI: "" },
+            });
+            planCombined = planRes.combined;
+            h.updateRemoteManifest({ gcpProject: ctx.gcpProject });
+            await h.writeManifest();
+            cliLogText = await readFile(join(h.outputDir, "cli.log"), "utf8");
+          });
+
+          it("It should inject root fnox GCP Secret Manager and expanded bundle values into local Pulumi", () => {
+            expect(planCombined).toContain("tag_len=14");
+            expect(planCombined).toMatch(/gcp_len=[1-9]\d*/);
+          });
+
+          it("It should redact injected secret values from local pm infra plan output", () => {
+            expect(planCombined).toContain("secret=[REDACTED]");
+            expect(planCombined).toContain("gcp_raw=[REDACTED]");
+            expect(planCombined).toContain("tag=[REDACTED]");
+            expect(planCombined).not.toContain("local-fnox-super-secret");
+            expect(planCombined).not.toContain("from-live-fnox");
+            expect(cliLogText).not.toContain("local-fnox-super-secret");
+          });
+        });
+      },
+    );
 
     describe("When setting up", () => {
       for (const { lang, runtime } of PULUMI_SETUP_LANGUAGES) {

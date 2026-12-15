@@ -44,3 +44,49 @@ export async function deleteGithubBranch(repo: string, branch: string): Promise<
     timeoutMs: 30_000,
   });
 }
+
+export async function listGithubSecrets(repo: string): Promise<string[]> {
+  const res = await execProcess("gh", ["secret", "list", "--repo", repo, "--json", "name"], {
+    cwd: process.cwd(),
+    env: process.env,
+    timeoutMs: 30_000,
+  });
+  if (res.code !== 0) {
+    throw new Error(`Unable to list GitHub secrets in ${repo}: ${res.combined}`);
+  }
+  const items = JSON.parse(res.stdout) as Array<{ name: string }>;
+  return items.map((item) => item.name);
+}
+
+export async function listGithubVariables(repo: string): Promise<Record<string, string>> {
+  const res = await execProcess(
+    "gh",
+    ["variable", "list", "--repo", repo, "--json", "name,value"],
+    {
+      cwd: process.cwd(),
+      env: process.env,
+      timeoutMs: 30_000,
+    },
+  );
+  if (res.code !== 0) {
+    throw new Error(`Unable to list GitHub variables in ${repo}: ${res.combined}`);
+  }
+  const items = JSON.parse(res.stdout) as Array<{ name: string; value: string }>;
+  return Object.fromEntries(items.map((item) => [item.name, item.value]));
+}
+
+export async function deleteGithubSecret(repo: string, name: string): Promise<void> {
+  await execProcess("gh", ["secret", "delete", name, "--repo", repo], {
+    cwd: process.cwd(),
+    env: process.env,
+    timeoutMs: 30_000,
+  });
+}
+
+export async function deleteGithubVariable(repo: string, name: string): Promise<void> {
+  await execProcess("gh", ["variable", "delete", name, "--repo", repo], {
+    cwd: process.cwd(),
+    env: process.env,
+    timeoutMs: 30_000,
+  });
+}

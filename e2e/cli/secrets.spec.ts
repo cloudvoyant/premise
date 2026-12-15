@@ -11,6 +11,14 @@ import { isLiveOrRecordMode } from "../../libs/testutils/mode.js";
 import { TESTDATA_ROOT, type PremiseHarness } from "../../libs/testutils/premise-harness.js";
 import { pathExists } from "../../libs/tsutils/fs.js";
 import { resolveLiveGcpConfig } from "../../libs/tsutils/gcsx.js";
+import {
+  assertPrivateFixtureRepo,
+  deleteGithubSecret,
+  deleteGithubVariable,
+  fixtureGithubRepo,
+  listGithubSecrets,
+  listGithubVariables,
+} from "../../libs/tsutils/ghx.js";
 
 // Fixtures -------------------------------------------------------------------
 
@@ -228,6 +236,93 @@ BUNDLE = { provider = "plain", value = "NEON_API_KEY=neon-dev\\nVERCEL_TOKEN=ver
         it("It should leak zero secret values in cli.log", () => {
           expect(cliLogText).not.toContain("super-secret-vercel");
           expect(cliLogText).not.toContain("super-secret-neon");
+        });
+      });
+    },
+  );
+
+  describe.skipIf(!isLiveOrRecordMode())(
+    "Given a live GitHub fixture repository (cloudvoyant/premise-e2e)",
+    { tags: ["github", "live"] },
+    () => {
+      describe("When pushing bundled secrets and variables to GitHub Actions", () => {
+        const suite = useSuiteHarness("secrets_push_live_github", import.meta.filename, {
+          env: CLEAN_CI_ENV,
+          enabled: isLiveOrRecordMode(),
+        });
+        let bundleName = "PREMISE_CI_SECRETS";
+        let secretName = "";
+        let varName = "";
+        let secretsAfterPush: string[] = [];
+        let varsAfterPush: Record<string, string> = {};
+        let secretsAfterCleanup: string[] = [];
+        let varsAfterCleanup: Record<string, string> = {};
+        let cliLogText = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          const repo = fixtureGithubRepo();
+          await assertPrivateFixtureRepo(repo);
+
+          const token = h.runId.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+          bundleName = "PREMISE_CI_SECRETS";
+          secretName = `PREMISE_E2E_SECRET_${token}`;
+          varName = `PREMISE_E2E_VAR_${token}`;
+          const secretValue = `live-secret-${h.runId}`;
+          const secretFile = join(h.outputDir, "live-ci-secrets.env");
+          await writeFile(secretFile, `${secretName}=${secretValue}\n`, { mode: 0o600 });
+
+          h.updateRemoteManifest({
+            githubRepo: repo,
+            githubSecrets: [bundleName, secretName],
+            githubVars: [varName],
+          });
+          h.registerRemoteCleanup(async () => {
+            await deleteGithubSecret(repo, bundleName);
+            await deleteGithubSecret(repo, secretName);
+            await deleteGithubVariable(repo, varName);
+          });
+
+          await h.pm([
+            "secrets",
+            "push",
+            "--repo",
+            repo,
+            "--secret-file",
+            secretFile,
+            "--var",
+            `${varName}=live-var-${h.runId}`,
+          ]);
+          await h.pm(["secrets", "push", "--repo", repo, "--secret-file", secretFile, "--bundle"]);
+
+          secretsAfterPush = await listGithubSecrets(repo);
+          varsAfterPush = await listGithubVariables(repo);
+
+          await deleteGithubSecret(repo, bundleName);
+          await deleteGithubSecret(repo, secretName);
+          await deleteGithubVariable(repo, varName);
+
+          secretsAfterCleanup = await listGithubSecrets(repo);
+          varsAfterCleanup = await listGithubVariables(repo);
+
+          await h.writeManifest();
+          cliLogText = await readFile(join(h.outputDir, "cli.log"), "utf8");
+        });
+
+        it("It should sync the bundled secret and variable to GitHub Actions", () => {
+          expect(secretsAfterPush).toContain(bundleName);
+          expect(secretsAfterPush).toContain(secretName);
+          expect(varsAfterPush[varName]).toContain("live-var-");
+        });
+
+        it("It should leak zero secret values in cli.log", () => {
+          expect(cliLogText).not.toContain("live-secret-");
+        });
+
+        it("It should remove the ephemeral secret and variable during cleanup", () => {
+          expect(secretsAfterCleanup).not.toContain(bundleName);
+          expect(secretsAfterCleanup).not.toContain(secretName);
+          expect(varsAfterCleanup[varName]).toBeUndefined();
         });
       });
     },

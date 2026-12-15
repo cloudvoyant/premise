@@ -44,6 +44,9 @@ export interface ArtifactManifest {
     releaseUrl?: string;
     registryPackages?: string[];
     gcpProject?: string;
+    gcsBuckets?: string[];
+    githubSecrets?: string[];
+    githubVars?: string[];
     pulumiStacks?: Array<{ env: string; stack: string; backendUrl: string; bucket?: string }>;
   };
   consumerVerification?: { command: string; exitCode: number; stdout: string };
