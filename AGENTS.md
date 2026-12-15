@@ -49,6 +49,7 @@
 ## Tests
 
 - Use `// Fixtures -------------------------------------------------------------------`, `// Tests ----------------------------------------------------------------------`, then `// Private helpers ------------------------------------------------------------` in Go test files and TypeScript `e2e/cli/*.spec.ts` specs. Omit empty sections and keep related test groups together.
+- Name Go test files after the source file whose functions they test (such as `foo_test.go` for `foo.go`); avoid catch-all package test files.
 - Prefer command E2E tests, then module integration tests. Avoid tests that mirror implementation.
 - Separate Arrange, Act, and Assert with blank lines. Name the behavior and expected outcome.
 - [Proposed] Keep test names short and behavioral (such as "it applies shared first then dev"); keep exact flag or output invariants in assertions rather than test names.
