@@ -7,12 +7,10 @@ order: 4
 
 ## Capabilities and shared setup basics
 
-An infrastructure backend in Premise provides the core IaC lifecycle capabilities: **setup/init**, **plan** (`pm infra plan`), **apply** (`pm infra apply`), **destroy** (`pm infra destroy`), **query** (`pm infra query`), **state/hosting backends**, and **migrations/rollbacks**. Client programs own all cloud resources and provider configuration:
+An infrastructure backend in Premise provides the core IaC lifecycle capabilities: **setup/init**, **plan** (`pm infra plan`), **apply** (`pm infra apply`), **destroy** (`pm infra destroy`), **query** (`pm infra query`), **state/hosting backends**, and **migrations/rollbacks**. Schema `0.3` auto-detects `infra/{env,shared}/Pulumi.yaml` and infers `gcp` automatically from any `gs://` backend URL (unioned with explicit `providers`). Client programs own all cloud resources and provider configuration:
 
 ```yaml
 workspace:
-  providers:
-    infra: pulumi
   infra:
     providers: [gcp]
 ```

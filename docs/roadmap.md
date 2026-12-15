@@ -5,19 +5,18 @@ order: 8
 
 # Roadmap
 
-Premise today unifies local development and GitHub Actions CI through mise tasks, polyglot package-manager-first monorepos, templating, Pulumi infrastructure orchestration, `fnox` secret conventions, Conventional Commits versioning, and built-in publishing for Go, Bun/npm, and Cargo. From this foundation, upcoming work expands CI, IaC, and registry coverage toward a self-hostable CI and managed runner platform.
+Premise today unifies local development and GitHub Actions CI through mise tasks, convention-first polyglot monorepos (`schema-version: "0.3"`), built-in E2E conventions (`pm e2e`), templating, Pulumi infrastructure orchestration, `fnox` secret conventions, Conventional Commits versioning, and built-in publishing for Go, Bun/npm, and Cargo. From this foundation, upcoming work expands CI, IaC, and registry coverage toward a self-hostable CI and managed runner platform.
 
 ```mermaid
 flowchart LR
-    Now["Today<br/>GitHub Actions · Mise · fnox<br/>Go · Bun · Cargo releases"] --> Near["Near Term<br/>GitLab CI · E2E conventions<br/>Docker releases · Test obfuscation"]
-    Near --> Mid["Next<br/>Expanded publish & registries<br/>Template migrations · State encryption"]
+    Now["Today<br/>GitHub Actions · Mise · pm e2e · fnox<br/>Go · Bun · Cargo releases"] --> Near["Near Term<br/>GitLab CI · Docker releases<br/>Test obfuscation · Template migrations"]
+    Near --> Mid["Next<br/>Expanded publish & registries<br/>Managed Pulumi state encryption"]
     Mid --> Future["Future Vision<br/>OSS self-hostable CI<br/>Hosted Pulumi & Terraform · Managed mise runners"]
 ```
 
 ## Near and mid term
 
 - **GitLab CI support** — Bring full workflow scaffolding, matrix planning, releases, and deployment parity to GitLab alongside GitHub Actions.
-- **Built-in E2E conventions and support** — Standardize end-to-end test structure, fixtures, replay/live modes, and CI hooks across polyglot workspaces.
 - **Built-in Docker image publishing** — Add native container image builds and OCI registry publishing directly into the Premise release pipeline.
 - **Expanded built-in release and publish support** — Close platform and language gaps (such as Windows Rust release targets, additional language backends, and broader packaging formats).
 - **More artifact registry backends** — Support additional package and artifact registries beyond GitHub Releases, Go tags, npm-compatible registries, and Cargo registries.

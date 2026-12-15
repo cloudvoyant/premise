@@ -57,17 +57,12 @@ rust = "1.88"
 ```
 
 ```yaml
-# premise.yaml (excerpt)
+# premise.yaml (excerpt — schema 0.3 auto-discovers apps/*, libs/*, and e2e/*)
 workspace:
   name: my-workspace
-  kind: monorepo
-  schema-version: "0.2"
+  schema-version: "0.3"
   package_managers:
     - cargo
-  projects:
-    - name: cli
-      template: cloudvoyant/premise:premise-app
-      path: apps/cli
 ```
 
 Add the Cargo workspace manifest and CLI entrypoint (`Cargo.toml`, `apps/cli/Cargo.toml`, `apps/cli/src/main.rs`), then define standard lifecycle tasks in `apps/cli/mise.toml`:

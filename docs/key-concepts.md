@@ -14,22 +14,15 @@ flowchart LR
     CI --> Infra["4. Infrastructure<br/>Pulumi stacks"]
 ```
 
-## Polyglot monorepo (`apps/` and `libs/`)
+## Polyglot monorepo (`apps/`, `libs/`, and `e2e/`)
 
-Premise uses a package-manager-first layout with two standard directories: **`apps/<name>`** (services, web apps, CLIs) and **`libs/<name>`** (shared or publishable packages). Go (`go.mod`), Bun (`package.json`), and Rust (`Cargo.toml`) keep their native package managers, while `premise.yaml` declares the active `package_managers` and `projects`:
+Premise uses a convention-first, package-manager-first layout (`schema-version: "0.3"`) with three standard directories: **`apps/<name>`** (services, web apps, CLIs), **`libs/<name>`** (shared or publishable packages), and **`e2e/<name>`** (end-to-end test suites). Go (`go.mod`), Bun (`package.json`), and Rust (`Cargo.toml`) keep their native package managers; Premise auto-discovers any directory containing a `mise.toml`, while `premise.yaml` declares active `package_managers` and optional project overrides:
 
 ```yaml
 workspace:
   name: my-workspace
-  kind: monorepo
+  schema-version: "0.3"
   package_managers: [go, bun, cargo]
-  projects:
-    - name: cli
-      path: apps/cli
-    - name: core
-      path: libs/core
-      package:
-        public: true
 ```
 
 ## Local tasks (`mise.toml`)
@@ -75,12 +68,10 @@ template_registry:
 
 ## Infrastructure
 
-Client-owned Pulumi programs map to `shared`, `dev`, `stage`, `prod`, and ephemeral `preview-<slug>` stacks, authenticated via `pm infra auth --ci` (Terraform support is planned for the future). Existing environments migrate before apply; new ones migrate after; app failures trigger client rollback tasks:
+Client-owned Pulumi programs (`infra/shared` and `infra/env`) map to `shared`, `dev`, `stage`, `prod`, and ephemeral `preview-<slug>` stacks, authenticated via `pm infra auth --ci` (Terraform support is planned for the future). Premise auto-detects `infra/{env,shared}/Pulumi.yaml` and infers `gcp` from `gs://` backend URLs. Existing environments migrate before apply; new ones migrate after; app failures trigger client rollback tasks:
 
 ```yaml
 workspace:
-  providers:
-    infra: pulumi
   infra:
     providers: [gcp]
 ```
