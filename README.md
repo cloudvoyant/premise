@@ -16,15 +16,15 @@ Learn more at our docs: [cloudvoyant.github.io/premise](https://cloudvoyant.gith
 ## Features
 
 - **Auto-scaffold CI from local tasks** — Derive CI checks, matrix fan-out, releases, and deployments from your local tasks with no dual maintenance.
-- **Override CI with mise tasks and hooks** — Customize any CI stage using standard `mise.toml` tasks instead of maintaining provider-specific YAML glue.
+- **Override CI with mise tasks and hooks** — Customize any CI stage using standard `mise.toml` tasks instead of maintaining provider-specific YAML glue, with built-in `format`, `lint`, and `cyclo` defaults for Go, Bun, and Cargo when omitted.
 - **Managed CI and local environments with mise** — Pin tools and env vars once in `mise.toml` for local/CI parity.
 - **Polyglot, package-manager-first monorepos** — Manage Go, Bun/TypeScript, Rust, and generic apps and libraries without replacing native package managers.
 - **Multi-language templating and custom registries** — Scaffold projects from official or custom template repositories with safe workspace-root merging.
 - **Conventional Commits versioning, changelogs, and tagging** — Automated semantic versions, `[publish-rc]` release candidates, changelogs, and floating `vMAJOR` tags for polyglot monorepos.
 - **Built-in publishing and releases** — Publish GitHub Releases, cross-compiled binaries, and packages across Go, Bun/npm, and Cargo (see the [capability matrix](docs/providers/index.md#capability-coverage-matrix)).
 - **Built-in E2E conventions (`pm e2e`)** — Auto-discover `e2e/*` suites, scaffold from `premise-e2e`, and run `pm e2e <project> [env]` with automatic fallback from custom `e2e` hooks to `e2e/<project>` (`install → build → test → clean`).
-- **Built-in Pulumi infrastructure support** — Orchestrate client-owned Pulumi stacks (`shared`, `dev`, `stage`, `prod`, `preview-<slug>`), migrations, and rollbacks with provider-agnostic `pm infra auth --ci` (Terraform planned for the future).
-- **Conventions for `fnox`-based secret management** — Pull private local env files via `fnox` profiles while binding deployed secrets through client infrastructure code.
+- **Built-in Pulumi infrastructure support** — Orchestrate client-owned Pulumi stacks (`shared`, `dev`, `stage`, `prod`, `preview-<slug>`), global convention backends (`pm config`), migrations, and rollbacks with dynamic `pm infra auth --ci` (Terraform planned for the future).
+- **Conventions for `fnox`-based secret management** — Pull private local env files or stdout exports (`pm secrets pull`), push CI secrets and variables (`pm secrets push`) with masking and redaction, and bind deployed secrets through client infrastructure code.
 
 ## Getting started
 

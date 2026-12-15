@@ -20,7 +20,7 @@ flowchart LR
 - **Built-in Docker image publishing** — Add native container image builds and OCI registry publishing directly into the Premise release pipeline.
 - **Expanded built-in release and publish support** — Close platform and language gaps (such as Windows Rust release targets, additional language backends, and broader packaging formats).
 - **More artifact registry backends** — Support additional package and artifact registries beyond GitHub Releases, Go tags, npm-compatible registries, and Cargo registries.
-- **Test obfuscation for OSS projects** — Support obfuscated or protected test suites for open-source repositories where public code needs private or tamper-resistant verification.
+- **Test obfuscation for OSS projects** — Support obfuscated or protected test suites for open-source repositories where public code needs private or tamper-resistant verification (see [ADR 0005](../adr/0005-private-test-obfuscation/ADR.md)).
 - **Template migrations** — Upgrade existing generated projects from newer template versions as a dedicated workflow separate from create-only `pm generate`.
 - **Managed Pulumi state encryption** — Replace default empty Pulumi passphrases with managed state encryption and explicit passphrase customization.
 

@@ -5,19 +5,19 @@ order: 8
 
 # CI Lifecycle Hooks & Linting
 
-Premise does not bundle or prescribe linters, formatters, or test frameworks. Instead, it delegates quality checks to each project's `mise.toml` task contract so every language and team picks its own tools while local development and CI run the exact same commands.
+Premise delegates quality checks to each project's `mise.toml` task contract so local development and CI run the exact same commands. Project-defined tasks always win; when a project omits `format`, `format:check`, `lint`, `lint:fix`, or `cyclo`, supported `go`, `bun`, and `cargo` backends supply zero-config defaults and pinned tools automatically.
 
-## How linting and formatting work
+## Built-in static analysis defaults and project overrides
 
-Each project under `apps/<name>` or `libs/<name>` pins its tools in `mise.toml` and exposes the standard task names (`build`, `test`, `format:check`, `lint`):
+Each project under `apps/<name>` or `libs/<name>` can define its own `mise.toml` tasks using any tools it prefers. When a static-analysis task is not defined in `mise.toml`, Premise falls back to the language backend's default tools, temporary fallback config (when no committed config exists), and commands:
 
-| Ecosystem | Typical `format:check` | Typical `lint` |
-| --- | --- | --- |
-| Go | `gofmt -l .` / `golangci-lint fmt --diff` | `go vet ./...` / `golangci-lint run` |
-| Bun / TypeScript | `prettier --check .` / `biome format` | `eslint .` / `biome lint` |
-| Rust | `cargo fmt -- --check` | `cargo clippy --all-targets -- -D warnings` |
+| Backend | Default `format:check` | Default `lint` | Default `cyclo` |
+| --- | --- | --- | --- |
+| **Go** (`go`) | `golangci-lint fmt --diff` | `golangci-lint run ./...` | `gocyclo -over "${PM_CYCLO_OVER:-15}" -ignore '_test\.go$' .` |
+| **Bun / TS** (`bun`) | `oxfmt --check .` | `oxlint .` (+ `bun x tsc --noEmit` when `tsconfig.json` exists) | `oxlint --deny complexity .` |
+| **Cargo / Rust** (`cargo`) | `cargo fmt -p <pkg> -- --check` | `cargo clippy -p <pkg> --all-targets -- -D warnings` | `cargo clippy -p <pkg> --all-targets -- -D clippy::cognitive_complexity` |
 
-Example project `mise.toml`:
+To override any default (or support another language), define the task explicitly in the project's `mise.toml`:
 
 ```toml
 # apps/api/mise.toml
@@ -28,13 +28,16 @@ run = "go build ./..."
 run = "go test ./..."
 
 [tasks."format:check"]
-run = "golangci-lint fmt --diff"
+run = "gofmt -l ."
 
 [tasks.lint]
-run = "golangci-lint run"
+run = "go vet ./..."
+
+[tasks.cyclo]
+run = "gocyclo -over 20 -ignore '_test\\.go$' ."
 ```
 
-Premise never inspects or wraps these tool binaries directly—it executes `mise install` and the named `mise run` tasks inside each project directory.
+For `e2e/*` suites (`kind: e2e`), only `test` is required—`build`, `format:check`, `lint`, and `cyclo` run only if defined in the suite's `mise.toml`.
 
 ## Full CI task lifecycle
 
@@ -50,12 +53,13 @@ flowchart TD
     FanOut --> Install["1. mise install"]
     Install --> Build["2. mise run build"]
     Build --> Test["3. mise run test"]
-    Test --> Fmt["4. mise run format:check"]
-    Fmt --> Lint["5. mise run lint"]
+    Test --> Fmt["4. format:check<br/>(project task or backend default)"]
+    Fmt --> Lint["5. lint<br/>(project task or backend default)"]
+    Lint --> Cyclo["6. cyclo (optional)<br/>(project task or backend default)"]
 
-    Lint --> DeployCheck{"App project AND<br/>on-deploy flow?"}
-    DeployCheck -->|"yes"| OptDeploy["6. Optional: mise run deploy -- &lt;target&gt;<br/>(if task exists)"]
-    OptDeploy --> OptE2E["7. Optional: mise run e2e -- &lt;target&gt;<br/>(if task exists)"]
+    Cyclo --> DeployCheck{"App project AND<br/>on-deploy flow?"}
+    DeployCheck -->|"yes"| OptDeploy["7. Optional: mise run deploy -- &lt;target&gt;<br/>(if task exists)"]
+    OptDeploy --> OptE2E["8. Optional: mise run e2e -- &lt;target&gt;<br/>(if task exists)"]
     DeployCheck -->|"no"| NativeCheck{"Platform in<br/>ci.release_platforms<br/>&amp; channel active?"}
     OptE2E --> NativeCheck
 
@@ -64,7 +68,7 @@ flowchart TD
     ReleaseBuild --> Done
 ```
 
-Any non-zero exit stops the project flow immediately and fails the job before release or deployment steps run.
+Any non-zero exit stops the project flow immediately and fails the job before release or deployment steps run. When `.gitmodules` is present at the repository root, `pm ci plan` automatically emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively across all jobs with zero `premise.yaml` configuration.
 
 ## Root flow hooks and monorepo fan-out
 
@@ -88,7 +92,7 @@ flowchart TD
 
     Mode -->|"mode = single"| SingleJob["Single runner job<br/>(pm ci flow &lt;flow&gt;)"]
     SingleJob --> SRoot["1. Run root hook once<br/>(if defined)"]
-    SRoot --> SLoop["2. Loop each project in order:<br/>install → build → test → format:check → lint"]
+    SRoot --> SLoop["2. Loop each project in order:<br/>install → build → test → format:check → lint → cyclo"]
 
     Mode -->|"mode = matrix"| PlanRoot["Plan job runs root hook ONCE<br/>(--root-only)"]
     PlanRoot --> M1["Matrix row: app-a × linux<br/>(--skip-root)"]
@@ -116,5 +120,5 @@ pm ci flow on-commit --release none
 ## Related guides
 
 - [Using automated CI](ci.md) — Branch, merge, release, preview, and manual deployment workflows.
-- [Managing Premise monorepos](monorepos.md) — Workspace layout and project discovery.
+- [Managing Premise monorepos](monorepos.md) — Workspace layout, schema `0.3` auto-discovery, and `pm e2e`.
 - [CI module architecture](../architecture/ci.md) — Implementation details for `libs/core/ci.go`.

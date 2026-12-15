@@ -15,7 +15,8 @@ workspace:
     providers: [gcp]
 ```
 
-- **Tooling & auth:** Install cloud and IaC CLIs through Mise (`pm install`). Authenticate locally with `pm infra auth` and in CI with `pm infra auth --ci` (do not use cloud-provider GitHub Actions for auth or tool setup). Unsupported cloud providers hook into a root `ci:auth` mise task.
+- **Global convention backends (`pm config`):** Set your default state backend cloud once in `~/.config/premise/config.yaml` (`pm config set backend.provider gcp`, `pm config set backend.gcp.project <id>`, `pm config show`) so Premise derives each workspace bucket by convention (`gs://<project>-premise-<workspace-slug>`) and creates/hardens it automatically during `pm init --infra`, `pm infra setup`, or the first `pm infra apply`.
+- **Tooling & auth:** Install cloud and IaC CLIs through Mise (`pm install`). Authenticate locally with `pm infra auth` and in CI with `pm infra auth --ci` (using auto-refreshing OIDC/WIF credentials on GitHub Actions; do not use cloud-provider GitHub Actions for auth or tool setup). Unsupported cloud providers hook into a root `ci:auth` mise task.
 - **Stack lifecycle:** Programs map to `shared`, `dev`, `stage`, `prod`, and ephemeral `preview-<slug>` stacks.
 - **Migrations & rollbacks:** Existing environments migrate before `pm infra apply`; new environments migrate after the first apply. Infrastructure or migration failures stop the flow; app deploy or health failures run client rollback tasks using native platform history.
 

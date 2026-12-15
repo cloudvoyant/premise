@@ -31,11 +31,11 @@ Premise defines each provider category by the **capabilities** it supplies to th
 
 ### [Secrets](secrets/index.md)
 
-**Capabilities:** pull secrets (`pm secrets pull`), push secrets, file-based secret support (JSON/secret files & private local `.env` files), and KMS/vault integration (enabled via [`fnox`](https://fnox.jdx.dev/)).
+**Capabilities:** pull secrets (`pm secrets pull`, including `--format shell|dotenv|json`), push CI secrets and variables (`pm secrets push`), file-based secret support (JSON/dotenv secret files & private local `.env` files), and KMS/vault integration (enabled via [`fnox`](https://fnox.jdx.dev/)).
 
-| Backend / KMS | Pull (`pm secrets pull`) | Push | File-based secrets | Notes |
+| Backend / KMS | Pull (`pm secrets pull`) | Push (`pm secrets push`) | File-based secrets | Notes |
 | --- | --- | --- | --- | --- |
-| **[fnox](secrets/fnox.md)** (GCP SM, AWS SM, Azure KV, Vault, 1Password, Age) | Supported | Planned | Supported | `fnox` powers KMS lookups and local JSON/env file generation; deployed secrets bind via client IaC |
+| **[fnox](secrets/fnox.md)** (GCP SM, AWS SM, Azure KV, Vault, 1Password, Age) | Supported | Supported (GitHub Actions org/repo/env) | Supported | `fnox` powers KMS lookups, local env/stdout export, and bundled CI secret pushes (`PREMISE_CI_SECRETS`) with masking and redaction |
 
 ### [Infrastructure](infrastructure/index.md)
 
@@ -46,4 +46,4 @@ Premise defines each provider category by the **capabilities** it supplies to th
 | **[Pulumi](infrastructure/pulumi.md)** | Supported | Supported | DIY (`gs://`, `azblob://`, `s3://`, etc.) & Pulumi Cloud (hosted Pulumi planned) | Supported |
 | **Terraform** | Planned | Planned | Planned (DIY & hosted Terraform) | Planned |
 
-**Cloud authentication (`pm infra auth --ci`):** [GCP](infrastructure/gcp.md) has a built-in OIDC/WIF auth adapter; AWS, [Azure](infrastructure/azure.md), and other clouds plug in through a root `ci:auth` mise task.
+**Cloud authentication & convention backends (`pm infra auth --ci`, `pm config`):** [GCP](infrastructure/gcp.md) has a built-in auto-refreshing OIDC/WIF auth adapter and convention GCS bucket provisioning via global config (`pm config set backend.provider gcp`); AWS, [Azure](infrastructure/azure.md), and other clouds plug in through a root `ci:auth` mise task.
