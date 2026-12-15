@@ -23,7 +23,7 @@ func TestGCPEnvironmentRequiresCredentialsAndAcceptsExistingADC(t *testing.T) {
 		err := provider.EnsureEnvironment(true)
 
 		t.Run("it returns an error pointing to GCP provider docs", func(t *testing.T) {
-			if err == nil || !strings.Contains(err.Error(), "docs/providers/gcp.md") {
+			if err == nil || !strings.Contains(err.Error(), "docs/providers/infrastructure/gcp.md") {
 				t.Fatalf("missing helpful failure: %v", err)
 			}
 		})

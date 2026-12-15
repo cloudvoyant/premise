@@ -110,4 +110,4 @@ Go source is available at the shared tag. Cargo and Bun upload to their registri
 | `libs/core/generate.go`                   | Candidate staging, checks, and rollback. |
 | `libs/core/release.go`, `libs/core/ci.go` | Release and CI sequencing.               |
 
-See [Merge](merge.md), [Generate](generate.md), [Release](release.md), and the [Go guide](../guides/go.md).
+See [Merge](merge.md), [Generate](generate.md), [Release](release.md), and the [Go guide](../providers/package-managers/go.md).

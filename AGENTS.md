@@ -21,7 +21,7 @@
 - Define application tasks in `mise.toml`. Do not add standalone task dispatcher scripts.
 - [Proposed] Keep `templates/premise-app` and `templates/premise-lib` registered under `template_registry` in `premise.yaml` so `cloudvoyant/premise` continues to serve its language-agnostic official templates alongside the monorepo workspace.
 - Keep reusable test files in fixtures. Process doubles may replace tools for module failure tests.
-- See [module docs](docs/modules/index.md) and the [E2E guide](e2e/README.md).
+- See [module docs](docs/architecture/index.md) and the [E2E guide](e2e/README.md).
 
 # Style
 

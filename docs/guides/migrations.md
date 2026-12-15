@@ -16,7 +16,7 @@ pm ci flow on-deploy --environment stage
 
 For an existing stack, the order is migrate, infra plan, infra apply, then application deploy and health checks. For a new stack, migration runs after the first apply. Applications without a migration task skip that step. Clients must apply database infrastructure changes separately before schema migrations and keep migrations backward compatible.
 
-You can also run `pm migrate`, `pm infra plan`, `pm infra apply`, and `pm deploy` individually with `--env ENV`. `pm deploy` runs application deploy, health, and optional post-health `e2e` tasks; it has no subcommands. Infra and migration failures stop the flow. Application deploy or health failures call the client rollback task, which uses platform revision history. Post-health `e2e` failures stop the flow without triggering rollback. See the [infrastructure module](../modules/infrastructure.md) for convention hook discovery, explicit deployment configuration, and rollback tasks.
+You can also run `pm migrate`, `pm infra plan`, `pm infra apply`, and `pm deploy` individually with `--env ENV`. `pm deploy` runs application deploy, health, and optional post-health `e2e` tasks; it has no subcommands. Infra and migration failures stop the flow. Application deploy or health failures call the client rollback task, which uses platform revision history. Post-health `e2e` failures stop the flow without triggering rollback. See the [infrastructure module](../architecture/infrastructure.md) for convention hook discovery, explicit deployment configuration, and rollback tasks.
 
 ## Optional application contract
 
@@ -51,4 +51,4 @@ flowchart TD
 
 Clients apply database prerequisites separately before migrations and keep schema changes backward compatible. A migration or infrastructure failure stops the flow. Application deploy or health failure invokes client rollback tasks using platform history. Premise does not undo infrastructure updates or run down migrations. Correct the failure and retry; for an infrastructure revert, review and apply the reverted code against current state.
 
-See the [infrastructure module](../modules/infrastructure.md) for migration groups, deployment configuration, and native rollback.
+See the [infrastructure module](../architecture/infrastructure.md) for migration groups, deployment configuration, and native rollback.

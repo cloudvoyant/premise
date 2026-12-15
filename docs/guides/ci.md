@@ -13,7 +13,7 @@ pm ci plan --flow on-commit --json
 pm projects ls --flow on-commit --json
 ```
 
-The flow runs project checks including `build`, `test`, `format:check`, `lint`, and `cyclo`. When a project does not define its own `format`, `lint`, or `cyclo` task in `mise.toml`, supported `go`, `bun`, and `cargo` backends supply built-in defaults and tools while project tasks always win. When `.gitmodules` is present at the repository root, `pm ci plan` emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively across all jobs with zero `premise.yaml` fields. See [CI](../modules/ci.md).
+The flow runs project checks including `build`, `test`, `format:check`, `lint`, and `cyclo`. When a project does not define its own `format`, `lint`, or `cyclo` task in `mise.toml`, supported `go`, `bun`, and `cargo` backends supply built-in defaults and tools while project tasks always win. When `.gitmodules` is present at the repository root, `pm ci plan` emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively across all jobs with zero `premise.yaml` fields. See [CI lifecycle hooks and linting](ci-hooks-and-linting.md) for the exact task order and root hook behavior, and [CI](../architecture/ci.md) for module internals.
 
 ## Branches, merges, and manual deployment
 
@@ -71,4 +71,4 @@ git commit -m 'feat: add deployment support [publish-rc]'
 git push
 ```
 
-Wait for publication before selecting that RC in the dependent repository. Keep the action and CLI on the same version. Pull requests run checks without publishing. See [Release](../modules/release.md) for staged publication and credential setup.
+Wait for publication before selecting that RC in the dependent repository. Keep the action and CLI on the same version. Pull requests run checks without publishing. See [Release](../architecture/release.md) for staged publication and credential setup.

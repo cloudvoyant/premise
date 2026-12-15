@@ -1,6 +1,6 @@
 ---
-title: Using Premise with Go
-order: 3
+title: Go
+order: 1
 ---
 
 # Using Premise with Go
@@ -90,7 +90,7 @@ Before the next repository major release:
 
 3. If a project generates Go code, update its generation configuration and run its `generate` task.
 4. Run `go mod tidy` from the root, then run the project tests.
-5. Commit the module, import, and generated-file changes before the release. Continue with the [normal release flow](ci.md).
+5. Commit the module, import, and generated-file changes before the release. Continue with the [normal release flow](../../guides/ci.md).
 
 For each later major version, replace the suffix with that version, such as `/v3`. These steps also apply when a change in another language causes the repository major release. Premise checks the Go module path but does not update imports for you.
 

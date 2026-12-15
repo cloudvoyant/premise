@@ -1,5 +1,5 @@
 title: Premise
-description: Opinionated monorepo lifecycle toolkit built on mise — scaffolding, task contracts, infrastructure, and automated CI
+description: CI/CD tooling that unifies local development and CI with mise, polyglot monorepos, templating, and automated releases
 logo: docs/assets/logo.svg
 favicon: docs/assets/logo.svg
 docs: docs
@@ -7,7 +7,7 @@ mode: book
 theme: helical-ui
 repo: https://github.com/cloudvoyant/premise
 home:
-  tagline: Git-native monorepo scaffolding, mise task contracts, Pulumi infrastructure, and automated CI
+  tagline: CI/CD tooling that unifies local dev and CI — scaffold CI from mise tasks, manage polyglot monorepos, and automate releases
   cover: docs/assets/cover.svg
   actions:
     - text: Introduction

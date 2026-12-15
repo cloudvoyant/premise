@@ -1,57 +1,49 @@
 ---
 title: Providers
-order: 7
+order: 5
 ---
 
-# Provider setup
+# Providers
 
-Declare the cloud services that your infrastructure uses, or let Premise infer `gcp` automatically from any `gs://` backend URL (unioned with explicit `providers`). Pulumi still owns resources and provider configuration.
+Premise defines each provider category by the **capabilities** it supplies to the workspace lifecycle. Gaps in built-in coverage can be filled today with custom mise task hooks (`publish`, `publish:rc`, `ci:auth`, or custom release artifacts) while built-in support expands on the [Roadmap](../roadmap.md).
 
-```yaml
-workspace:
-  infra:
-    providers: [gcp]
-```
+## Capability coverage matrix
 
-## Usage
+### [CI](ci/index.md)
 
-Install tools through Mise, then authenticate. CI also calls `pm infra auth --ci`; do not use cloud-provider GitHub Actions for authentication or tool setup:
+**Capabilities:** mise environment sync, workflow scaffolding, checks & task matrixing, release tagging & publishing, preview & environment deploys.
 
-```sh
-mise install
-pm infra auth
-pm infra init --env dev
-```
+| Provider | Env sync (mise) | Workflow scaffolding & matrixing | Releases & publishing | Preview & env deploys |
+| --- | --- | --- | --- | --- |
+| **[GitHub](ci/github.md)** | Supported | Supported | Supported | Supported |
+| **[GitLab](ci/gitlab.md)** | Planned | Planned | Planned | Planned |
 
-In CI, use the runner identity or protected CI secrets:
+### [Package Managers](package-managers/index.md)
 
-```sh
-pm infra auth --ci --env-file "$GITHUB_ENV"  # GitHub environment file
-pm deploy --env stage --release COMMIT_SHA
-```
+**Capabilities:** workspace validation, package registry publish, binary/archive builds (OS/arch targets), Docker/OCI publish, release channels.
 
-`--env-file` appends credential file paths for later jobs steps. It never writes token values. Other runners can pass the returned paths through their own environment mechanism. Existing standard credential files also work.
+| Backend | Package registry publish | Binary / archive releases (GoReleaser) | Built-in release targets (OS / Arch) | Docker / OCI publish | Release channels |
+| --- | --- | --- | --- | --- | --- |
+| **[Go](package-managers/go.md)** (`go`) | Git tag (`go get` / `pkg.go.dev`, custom registry hook) | Supported (CLI binaries) | `linux` (`amd64`, `arm64`), `macos` (`amd64`, `arm64`), opt-in `windows` (`amd64`, `arm64`) | Planned (mise hook today) | Stable (`vX.Y.Z`), RC (`vX.Y.Z-rc.N`), floating `vMAJOR` |
+| **[Bun](package-managers/bun.md)** (`bun`) | npm-compatible registries (`NODE_AUTH_TOKEN`) | Not built-in (mise hook today) | N/A (registry package) | Planned (mise hook today) | Stable (`latest`), RC (`rc` tag) |
+| **[Cargo](package-managers/cargo.md)** (`cargo`) | `crates.io` (`CRATES_TOKEN`) & custom Cargo registries | Supported (`builder: rust`) | `linux` (`x86_64`, `aarch64`), `macos` (`x86_64`, `aarch64`); Windows not built-in | Planned (mise hook today) | Stable (`vX.Y.Z`), RC (`vX.Y.Z-rc.N`) |
+| **Generic / Custom templates** | Custom `publish` / `publish:rc` mise hooks | Custom files via `output-dir` / `files-dir` | Runner-defined (`linux`, `macos`, `windows`) | Planned (mise hook today) | Stable & RC via GitHub Releases |
 
-Premise supports native GCP authentication. For unsupported providers, declare `ci:auth` in the root `mise.toml`. Premise runs native authentication first, then this optional fallback. Project or global Mise tasks cannot supply the fallback. A failed native operation or fallback stops the job.
+### [Secrets](secrets/index.md)
 
-```toml
-[tasks."ci:auth"]
-run = "./scripts/custom-provider-auth.sh"
-```
+**Capabilities:** pull secrets (`pm secrets pull`), push secrets, file-based secret support (JSON/secret files & private local `.env` files), and KMS/vault integration (enabled via [`fnox`](https://fnox.jdx.dev/)).
 
-The fallback can create credential files at paths already defined in CI. A child task cannot export variables to its parent.
+| Backend / KMS | Pull (`pm secrets pull`) | Push | File-based secrets | Notes |
+| --- | --- | --- | --- | --- |
+| **[fnox](secrets/fnox.md)** (GCP SM, AWS SM, Azure KV, Vault, 1Password, Age) | Supported | Planned | Supported | `fnox` powers KMS lookups and local JSON/env file generation; deployed secrets bind via client IaC |
 
-## Credentials and application values
+### [Infrastructure](infrastructure/index.md)
 
-Local env files come from fnox and project Mise tasks. Client Pulumi code configures deployed application secrets. Premise does not copy application values into CI secrets. See [Secret management](../guides/secrets-and-config.md).
+**Capabilities:** setup/init, plan (`pm infra plan`), apply (`pm infra apply`), destroy (`pm infra destroy`), state queries (`pm infra query`), state/hosting backends, and migrations/rollbacks. Premise is cloud-agnostic for resources.
 
-Deployment credentials come from OAuth, workload identity, or protected CI credentials. Pulumi owns backend access, state locking, and update history. Premise has no separate recovery store. Hosted CI concurrency serializes each environment's deployment steps.
+| Provider | Plan & apply | Destroy & query | State / hosting backends | Migrations & rollbacks |
+| --- | --- | --- | --- | --- |
+| **[Pulumi](infrastructure/pulumi.md)** | Supported | Supported | DIY (`gs://`, `azblob://`, `s3://`, etc.) & Pulumi Cloud (hosted Pulumi planned) | Supported |
+| **Terraform** | Planned | Planned | Planned (DIY & hosted Terraform) | Planned |
 
-## Providers
-
-| Provider     | Native authentication                             | Guide             |
-| ------------ | ------------------------------------------------- | ----------------- |
-| Google Cloud | Local OAuth, CI workload identity or existing ADC | [GCP](gcp.md)     |
-| Azure        | Runner credentials or root fallback               | [Azure](azure.md) |
-
-See [Pulumi state protection](pulumi.md) for the current empty-passphrase decision and encryption follow-up.
+**Cloud authentication (`pm infra auth --ci`):** [GCP](infrastructure/gcp.md) has a built-in OIDC/WIF auth adapter; AWS, [Azure](infrastructure/azure.md), and other clouds plug in through a root `ci:auth` mise task.

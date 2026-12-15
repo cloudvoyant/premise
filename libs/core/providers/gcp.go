@@ -28,7 +28,7 @@ func (GCP) EnsureEnvironment(ci bool) error {
 		return err
 	}
 	if info, err := os.Stat(os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("gcp: GOOGLE_APPLICATION_CREDENTIALS must name a readable credential file; run pm infra auth --ci (see docs/providers/gcp.md)")
+		return fmt.Errorf("gcp: GOOGLE_APPLICATION_CREDENTIALS must name a readable credential file; run pm infra auth --ci (see docs/providers/infrastructure/gcp.md)")
 	}
 	return nil
 }

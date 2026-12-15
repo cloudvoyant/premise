@@ -29,7 +29,7 @@ mise run --jobs 1 '//...:build'
 mise run --jobs 1 '//...:test'
 ```
 
-Any project can define an `e2e` task as a custom hook for its E2E stage. If not specified, `pm e2e <project> [env] [flags...]` and `pm run <project>:e2e [env] [flags...]` fall back to `e2e/<project>` and run `install -> build -> test <env> [flags...] -> clean`. Use a project selector for one project and Mise selectors for workspace fan-out. Root files shared by template registries follow the [generation merge rules](../architecture/generation.md).
+Any project can define an `e2e` task as a custom hook for its E2E stage. If not specified, `pm e2e <project> [env] [flags...]` and `pm run <project>:e2e [env] [flags...]` fall back to `e2e/<project>` and run `install -> build -> test <env> [flags...] -> clean`. Use a project selector for one project and Mise selectors for workspace fan-out. Root files shared by template registries follow the [generation merge rules](../architecture/generate.md).
 
 ## Check and release changes
 

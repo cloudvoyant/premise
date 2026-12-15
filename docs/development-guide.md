@@ -1,6 +1,6 @@
 ---
 title: Development Guide
-order: 8
+order: 7
 ---
 
 # premise Development Guide
@@ -42,7 +42,7 @@ libs/core/backends/register.go     # Registration of built-in backends
 libs/core/ci.go                    # Lifecycle selection and release-phase gating
 libs/core/release.go               # Shared stable/RC release preparation and publication
 libs/core/version.go               # Semantic version calculation and validation
-docs/modules/                      # Per-module design, API usage, and implementation details
+docs/architecture/                      # Per-module design, API usage, and implementation details
 go.mod                             # Module manifest
 mise.toml                          # Task runner and tool versions
 action.yml                         # Published composite action (root — use a v0 tag while premise is in alpha)
@@ -107,7 +107,7 @@ Generated workflows use `cloudvoyant/premise@v0`. Premise sets `workspace.releas
 
 When a template adds manifest fields, use a Premise action that can read those fields. For tandem validation, pin the dependent registry workflow to a compatible released RC. Generated client workflows retain the stable major reference and need the core stable release before use. Test generated client workflows as well as registry workflows before merging.
 
-A library installed directly from Git can use `workspace.package_managers: []`. An omitted list has the same meaning. Premise publishes the version tag and GitHub release without a language backend, compiled assets, registry credentials, or a custom publication hook. The package phase reports a successful skip. See [Libraries installed from Git](modules/ci.md#libraries-installed-from-git) for a Lua example.
+A library installed directly from Git can use `workspace.package_managers: []`. An omitted list has the same meaning. Premise publishes the version tag and GitHub release without a language backend, compiled assets, registry credentials, or a custom publication hook. The package phase reports a successful skip. See [Libraries installed from Git](architecture/ci.md#libraries-installed-from-git) for a Lua example.
 
 For this configuration, `pm release` plans and publishes a stable release. `pm release --build` reports a successful skip because there are no artifacts to build. The composite action uses the existing `command: plan`, `command: release`, and `command: packages` operations. Source-only releases use GitHub's source downloads and do not attach an empty checksum file.
 

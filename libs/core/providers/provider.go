@@ -117,7 +117,7 @@ func requireVariables(provider string, keys ...string) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("%s: missing %s; configure CI variables as described in docs/providers/%s.md", provider, strings.Join(missing, ", "), provider)
+		return fmt.Errorf("%s: missing %s; configure CI variables as described in docs/providers/infrastructure/%s.md", provider, strings.Join(missing, ", "), provider)
 	}
 	return nil
 }

@@ -47,7 +47,7 @@ pm infra apply --env dev --yes
 pm infra query --env dev --resource uploads --property arn
 ```
 
-The commands select the whole environment stack and accept no application project argument. See the [infrastructure module](../modules/infrastructure.md) for Go and TypeScript layouts and full configuration.
+The commands select the whole environment stack and accept no application project argument. See the [infrastructure module](../architecture/infrastructure.md) for Go and TypeScript layouts and full configuration.
 
 ## Create a branch preview
 

@@ -1,6 +1,6 @@
 ---
-title: Secrets Architecture
-order: 3
+title: Secrets
+order: 15
 ---
 
 # Local env files architecture
@@ -99,5 +99,5 @@ Infrastructure and migration failures stop the pipeline. Application deploy or h
 ## References
 
 - [Secret management](../guides/secrets-and-config.md)
-- [Infrastructure module](../modules/infrastructure.md)
+- [Infrastructure module](infrastructure.md)
 - [Pulumi rollback guidance](https://www.pulumi.com/docs/support/faq/infrastructure/)

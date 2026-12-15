@@ -1,6 +1,6 @@
 ---
 title: Architecture
-order: 5
+order: 6
 ---
 
 # Architecture
@@ -338,29 +338,29 @@ Generation relies on the expected monorepo structure when it selects a destinati
 
 Infrastructure setup and saved-state queries live in `libs/core/infra.go`. Application deployment and native rollback live in `libs/core/deploy.go`; optional migration groups live in `libs/core/migrations.go`. Provider interfaces and authentication implementations live in `libs/core/providers`. External-tool wrappers for Pulumi, fnox, and Git live in `libs/core/extensions`.
 
-`pm infra setup --pulumi-lang go` adds a client program and the missing manual deployment workflow to an existing workspace. `pm infra query` reads saved state for project tasks. `pm secrets pull` selects project tasks that use native fnox profiles and write their own env files. The [infrastructure module](../modules/infrastructure.md) documents configuration and Go/TypeScript examples.
+`pm infra setup --pulumi-lang go` adds a client program and the missing manual deployment workflow to an existing workspace. `pm infra query` reads saved state for project tasks. `pm secrets pull` selects project tasks that use native fnox profiles and write their own env files. The [infrastructure module](infrastructure.md) documents configuration and Go/TypeScript examples.
 
-The [Module Documentation](../modules/index.md) index links one design document per major module, including API usage and implementation details. The detailed create-only generation and template-root merge design is documented in [Generation Architecture](generation.md). The focused merge policy remains in [ADR 0003](../../adr/0003-template-root-merging/ADR.md).
+The [Module Documentation](index.md) index links one design document per major module, including API usage and implementation details. The detailed create-only generation and template-root merge design is documented in [Generation Architecture](generate.md). The focused merge policy remains in [ADR 0003](../../adr/0003-template-root-merging/ADR.md).
 
 ## References
 
 - [User Guide](../guides/index.md)
-- [Module Documentation](../modules/index.md)
-- [Configuration Module](../modules/configuration.md)
-- [Development Environment Module](../modules/development-environment.md)
-- [Project Module](../modules/project.md)
-- [Registry Module](../modules/registry.md)
-- [Questionnaire Module](../modules/questionnaire.md)
-- [Template Module](../modules/template.md)
-- [Generate Module](../modules/generate.md)
-- [Merge Module](../modules/merge.md)
-- [Task Module](../modules/task.md)
-- [Package Manager Module](../modules/package-manager.md)
-- [Version Module](../modules/version.md)
-- [Release Module](../modules/release.md)
-- [CI Module](../modules/ci.md)
-- [Generation Architecture](generation.md)
-- [Infrastructure](infrastructure.md)
+- [Module Documentation](index.md)
+- [Configuration Module](configuration.md)
+- [Development Environment Module](development-environment.md)
+- [Project Module](project.md)
+- [Registry Module](registry.md)
+- [Questionnaire Module](questionnaire.md)
+- [Template Module](template.md)
+- [Generate Module](generate.md)
+- [Merge Module](merge.md)
+- [Task Module](task.md)
+- [Package Manager Module](package-manager.md)
+- [Version Module](version.md)
+- [Release Module](release.md)
+- [CI Module](ci.md)
+- [Generation Architecture](generate.md)
+- [Repository Infrastructure](../infrastructure.md)
 - [ADR 0003: Focused template-root merge policies](../../adr/0003-template-root-merging/ADR.md)
 - [Mise configuration](https://mise.jdx.dev/configuration.html)
 - [GitHub Actions](https://docs.github.com/en/actions)
