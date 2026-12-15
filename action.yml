@@ -214,12 +214,16 @@ runs:
         NPM_TOKEN: ""
         MODE: ${{ inputs.install-premise }}
         VERSION: ${{ inputs.premise-version }}
+        ACTION_REF: ${{ github.action_ref }}
         INSTALL_DIR: ${{ runner.temp }}/premise-bin
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
         case "$MODE" in
           pre-built)
+            if [[ -z "$VERSION" && "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+              VERSION="$ACTION_REF"
+            fi
             mkdir -p "$INSTALL_DIR"
             bash "$ACTION_PATH/install.sh"
             echo "${{ runner.temp }}/premise-bin" >> "$GITHUB_PATH"
