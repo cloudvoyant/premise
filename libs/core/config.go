@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -159,6 +160,25 @@ type DeploymentApplication struct {
 	E2E      string `yaml:"e2e,omitempty"`
 }
 
+// GlobalConfig stores user-level Premise defaults such as the remote state backend provider.
+type GlobalConfig struct {
+	Backend GlobalBackendConfig `yaml:"backend,omitempty"`
+}
+
+// GlobalBackendConfig selects the cloud provider hosting workspace state backends.
+type GlobalBackendConfig struct {
+	Provider string           `yaml:"provider,omitempty"`
+	GCP      *GlobalGCPConfig `yaml:"gcp,omitempty"`
+}
+
+// GlobalGCPConfig holds Google Cloud defaults used when provisioning GCS state buckets.
+type GlobalGCPConfig struct {
+	Account          string `yaml:"account,omitempty"`
+	Project          string `yaml:"project,omitempty"`
+	Location         string `yaml:"location,omitempty"`
+	CIServiceAccount string `yaml:"ci_service_account,omitempty"`
+}
+
 var validPlatforms = map[string]struct{}{"linux": {}, "macos": {}, "windows": {}}
 
 // Public API -----------------------------------------------------------------
@@ -186,6 +206,129 @@ func DefaultProviders() Providers {
 		Tasks:      "mise",
 		Versioning: "svu",
 	}
+}
+
+// GlobalConfigPath returns the path to the global Premise configuration file.
+func GlobalConfigPath() (string, error) {
+	if explicit := strings.TrimSpace(os.Getenv("PREMISE_CONFIG")); explicit != "" {
+		return filepath.Clean(explicit), nil
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "premise", "config.yaml"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user home directory: %w", err)
+	}
+	return filepath.Join(home, ".config", "premise", "config.yaml"), nil
+}
+
+// LoadGlobalConfig loads the global Premise configuration file and applies CI env fallbacks.
+func LoadGlobalConfig() (GlobalConfig, error) {
+	path, err := GlobalConfigPath()
+	if err != nil {
+		return GlobalConfig{}, err
+	}
+	cfg, err := readGlobalConfigFile(path)
+	if err != nil {
+		return GlobalConfig{}, err
+	}
+	applyGlobalConfigEnv(&cfg)
+	return cfg, nil
+}
+
+// SaveGlobalConfig writes the global Premise configuration file atomically with 0600 permissions.
+func SaveGlobalConfig(path string, cfg GlobalConfig) error {
+	if err := validateGlobalConfig(cfg); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return fmt.Errorf("encode global configuration: %w", err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create global configuration directory: %w", err)
+	}
+	temp, err := os.CreateTemp(dir, ".config.yaml-*")
+	if err != nil {
+		return fmt.Errorf("create temporary global configuration: %w", err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Chmod(0o600); err != nil {
+		temp.Close()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempPath, path)
+}
+
+// SetGlobalConfigValue updates one dotted key in the global Premise configuration file.
+func SetGlobalConfigValue(path, key, value string) error {
+	cfg, err := readGlobalConfigFile(path)
+	if err != nil {
+		return err
+	}
+	key = strings.TrimSpace(key)
+	value = strings.TrimSpace(value)
+	switch key {
+	case "backend.provider":
+		cfg.Backend.Provider = strings.ToLower(value)
+	case "backend.gcp.account":
+		if cfg.Backend.GCP == nil {
+			cfg.Backend.GCP = &GlobalGCPConfig{}
+		}
+		cfg.Backend.GCP.Account = value
+	case "backend.gcp.project":
+		if cfg.Backend.GCP == nil {
+			cfg.Backend.GCP = &GlobalGCPConfig{}
+		}
+		cfg.Backend.GCP.Project = value
+	case "backend.gcp.location":
+		if cfg.Backend.GCP == nil {
+			cfg.Backend.GCP = &GlobalGCPConfig{}
+		}
+		cfg.Backend.GCP.Location = value
+	case "backend.gcp.ci_service_account":
+		if cfg.Backend.GCP == nil {
+			cfg.Backend.GCP = &GlobalGCPConfig{}
+		}
+		cfg.Backend.GCP.CIServiceAccount = value
+	default:
+		return fmt.Errorf("unknown global config key %q (supported: backend.provider, backend.gcp.account, backend.gcp.project, backend.gcp.location, backend.gcp.ci_service_account)", key)
+	}
+	return SaveGlobalConfig(path, cfg)
+}
+
+// ResolveWorkspaceBackendURL derives the convention state backend URL from workspace.name and global config.
+func ResolveWorkspaceBackendURL(manifest Config, global GlobalConfig) (string, bool, error) {
+	provider := strings.ToLower(strings.TrimSpace(global.Backend.Provider))
+	if provider == "" {
+		return "", false, nil
+	}
+	if provider != "gcp" {
+		return "", false, nil
+	}
+	if global.Backend.GCP == nil || strings.TrimSpace(global.Backend.GCP.Project) == "" {
+		return "", false, errors.New("global backend provider is gcp, but backend.gcp.project is not set; run pm config set backend.gcp.project <project>")
+	}
+	workspaceName := strings.TrimSpace(manifest.Workspace.Name)
+	if workspaceName == "" {
+		return "", false, errors.New("workspace.name is required to derive convention state backend URL")
+	}
+	bucket := conventionGCSBucketName(global.Backend.GCP.Project, workspaceName)
+	return "gs://" + bucket, true, nil
 }
 
 func NewManifest(name string) Config {
@@ -1199,12 +1342,14 @@ func validateInfrastructure(manifest Config, hasDiskInfra bool) error {
 	}
 	seen := map[string]bool{}
 	for _, a := range d.Applications {
-		if a.Path != "" {
+		if a.Path != "" && a.Path != "." {
 			if err := validateTemplatePath(a.Path); err != nil {
 				return fmt.Errorf("deployment app %s path: %w", a.Project, err)
 			}
-		} else if _, ok := projects[a.Project]; !ok {
-			return fmt.Errorf("unknown deployment app %s", a.Project)
+		} else if a.Path == "" {
+			if _, ok := projects[a.Project]; !ok {
+				return fmt.Errorf("unknown deployment app %s", a.Project)
+			}
 		}
 		if seen["app:"+a.Project] {
 			return fmt.Errorf("duplicate deployment app %s", a.Project)
@@ -1261,4 +1406,95 @@ func validateBackend(b InfraBackend) error {
 		return fmt.Errorf("backend must use gs, s3, azblob, or explicit local file")
 	}
 	return nil
+}
+
+var gcsBucketInvalidChars = regexp.MustCompile(`[^a-z0-9-]+`)
+
+func readGlobalConfigFile(path string) (GlobalConfig, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return GlobalConfig{}, nil
+	}
+	if err != nil {
+		return GlobalConfig{}, fmt.Errorf("read global configuration %s: %w", path, err)
+	}
+	var cfg GlobalConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return GlobalConfig{}, fmt.Errorf("parse global configuration %s: %w", path, err)
+	}
+	if err := validateGlobalConfig(cfg); err != nil {
+		return GlobalConfig{}, err
+	}
+	return cfg, nil
+}
+
+func validateGlobalConfig(cfg GlobalConfig) error {
+	provider := strings.ToLower(strings.TrimSpace(cfg.Backend.Provider))
+	switch provider {
+	case "", "gcp", "aws", "azure":
+		return nil
+	default:
+		return fmt.Errorf("unsupported global backend.provider %q: expected gcp, aws, or azure", cfg.Backend.Provider)
+	}
+}
+
+func applyGlobalConfigEnv(cfg *GlobalConfig) {
+	if provider := strings.ToLower(strings.TrimSpace(os.Getenv("PM_BACKEND_PROVIDER"))); provider != "" {
+		cfg.Backend.Provider = provider
+	}
+	ensureGCP := func() *GlobalGCPConfig {
+		if cfg.Backend.GCP == nil {
+			cfg.Backend.GCP = &GlobalGCPConfig{}
+		}
+		return cfg.Backend.GCP
+	}
+	if project := strings.TrimSpace(os.Getenv("PM_BACKEND_GCP_PROJECT")); project != "" {
+		ensureGCP().Project = project
+	} else if (cfg.Backend.GCP == nil || cfg.Backend.GCP.Project == "") && (cfg.Backend.Provider == "" || cfg.Backend.Provider == "gcp") {
+		if project := strings.TrimSpace(os.Getenv("GCP_PROJECT")); project != "" {
+			ensureGCP().Project = project
+		}
+	}
+	if account := strings.TrimSpace(os.Getenv("PM_BACKEND_GCP_ACCOUNT")); account != "" {
+		ensureGCP().Account = account
+	}
+	if location := strings.TrimSpace(os.Getenv("PM_BACKEND_GCP_LOCATION")); location != "" {
+		ensureGCP().Location = location
+	}
+	if ciSA := strings.TrimSpace(os.Getenv("PM_BACKEND_GCP_CI_SERVICE_ACCOUNT")); ciSA != "" {
+		ensureGCP().CIServiceAccount = ciSA
+	} else if cfg.Backend.GCP != nil && cfg.Backend.GCP.CIServiceAccount == "" {
+		if ciSA := strings.TrimSpace(os.Getenv("GCP_SERVICE_ACCOUNT")); ciSA != "" {
+			cfg.Backend.GCP.CIServiceAccount = ciSA
+		}
+	}
+	if cfg.Backend.Provider == "" && cfg.Backend.GCP != nil && cfg.Backend.GCP.Project != "" {
+		cfg.Backend.Provider = "gcp"
+	}
+}
+
+func conventionGCSBucketName(project, workspaceName string) string {
+	projectSlug := sanitizeGCSComponent(project)
+	workspaceSlug := sanitizeGCSComponent(workspaceName)
+	candidate := projectSlug + "-premise-" + workspaceSlug
+	if len(candidate) <= 63 {
+		return candidate
+	}
+	sum := sha256.Sum256([]byte(project + ":" + workspaceName))
+	suffix := fmt.Sprintf("-%x", sum[:4])
+	maxPrefix := 63 - len(suffix)
+	trimmed := strings.TrimRight(candidate[:maxPrefix], "-")
+	return trimmed + suffix
+}
+
+func sanitizeGCSComponent(raw string) string {
+	cleaned := gcsBucketInvalidChars.ReplaceAllString(strings.ToLower(strings.TrimSpace(raw)), "-")
+	cleaned = strings.Trim(cleaned, "-")
+	for strings.Contains(cleaned, "--") {
+		cleaned = strings.ReplaceAll(cleaned, "--", "-")
+	}
+	if cleaned == "" {
+		return "workspace"
+	}
+	return cleaned
 }

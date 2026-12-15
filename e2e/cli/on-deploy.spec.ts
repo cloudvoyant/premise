@@ -477,4 +477,57 @@ describe("premise on-deploy", { tags: ["e2e", "cli", "ci", "on-deploy"] }, () =>
       });
     },
   );
+
+  describe(
+    "Given a submodule-backed app with an uninitialized submodule path",
+    { tags: ["replay"] },
+    () => {
+      describe("When planning migrations and running pm migrate and pm deploy", () => {
+        const suite = useSuiteHarness("on_deploy_submodule_app", import.meta.filename, {
+          env: { PM_RELEASE: "A" },
+        });
+        let planOutput = "";
+        let lifecycleEvents = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/submodule-app"), h.workspace);
+          await h.initGit("chore: initial submodule deploy workspace", "v1.0.0");
+          const shimBin = await installPulumiReplayShim(h);
+          const credFile = join(h.outputDir, "gcp-adc.json");
+          await writeFile(credFile, '{"type":"authorized_user"}\n', { mode: 0o600 });
+          const eventsFile = join(h.outputDir, "events.log");
+          const baseEnv = {
+            PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+            GOOGLE_APPLICATION_CREDENTIALS: credFile,
+            PREMISE_TEST_EVENTS: eventsFile,
+          };
+          planOutput = (
+            await h.pm(["ci", "plan", "--flow", "on-deploy", "--ci-output"], { env: baseEnv })
+          ).stdout;
+          await h.pm(["migrate", "--env", "dev", "--group", "web"], { env: baseEnv });
+          // Remove uninitialized submodule app before running full deploy lifecycle on web.
+          const manifest = await h.readFile("premise.yaml");
+          await h.writeFile("premise.yaml", manifest.split("      - project: sub-service")[0]);
+          await h.pm(["deploy", "--env", "dev"], { env: baseEnv });
+          lifecycleEvents = await readFile(eventsFile, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should tolerate uninitialized submodule directories during migration planning", () => {
+          expect(planOutput).toContain("has_submodules=true\n");
+          expect(planOutput).toContain("has_migrations=true\n");
+          expect(planOutput).toContain("sub-service");
+        });
+
+        it("It should record migrate, deploy, health, and e2e in events.log", () => {
+          const lines = lifecycleEvents
+            .trim()
+            .split("\n")
+            .filter((line) => !line.startsWith("pulumi:"));
+          expect(lines).toEqual(["migrate:dev", "deploy:dev", "health:dev", "e2e:dev"]);
+        });
+      });
+    },
+  );
 });

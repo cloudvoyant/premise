@@ -40,6 +40,8 @@ func WriteCIPlanOutputs(output io.Writer, provider string, plan CISchedule) erro
 		HasSharedInfrastructure: plan.HasSharedInfrastructure,
 		HasGitHubRelease:        plan.HasGitHubRelease,
 		HasPublishablePackages:  plan.HasPublishablePackages,
+		HasSubmodules:           plan.HasSubmodules,
+		Submodules:              plan.Submodules,
 		Matrix:                  plan.Matrix,
 		Migrations:              plan.Migrations,
 		HasMigrations:           len(plan.Migrations) > 0,
@@ -177,6 +179,8 @@ type CISchedule struct {
 	HasSharedInfrastructure bool                `json:"has_shared_infra"`
 	HasGitHubRelease        bool                `json:"has_github_release"`
 	HasPublishablePackages  bool                `json:"has_publishable_packages"`
+	HasSubmodules           bool                `json:"has_submodules"`
+	Submodules              string              `json:"submodules"`
 	HasNative               bool                `json:"has_native"`
 	Matrix                  []CIMatrixRow       `json:"matrix"`
 	Excluded                []CIPlatformProject `json:"excluded"`
@@ -225,6 +229,12 @@ func PlanCISchedule(ctx context.Context, root string, manifest Config, flow CIFl
 	hasGitHubRelease, hasPublishablePackages := findPublicationDestinations(root, manifest, plan.HasNative)
 	plan.HasGitHubRelease = hasGitHubRelease
 	plan.HasPublishablePackages = hasPublishablePackages
+	plan.HasSubmodules = hasGitSubmodules(root)
+	if plan.HasSubmodules {
+		plan.Submodules = "recursive"
+	} else {
+		plan.Submodules = "false"
+	}
 	plan.Migrations, err = PlanMigrations(root, manifest)
 	if err != nil {
 		return CISchedule{}, err
@@ -636,7 +646,8 @@ func runSelectedProject(ctx context.Context, root string, project CIPlatformProj
 	if err := runner.Run(ctx, directory, nil, "mise", "install"); err != nil {
 		return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
 	}
-	for _, task := range []string{"build", "test", "format:check", "lint"} {
+	manifest, _ := LoadManifest(filepath.Join(root, ManifestFilename))
+	for _, task := range []string{"build", "test", "format:check", "lint", "cyclo"} {
 		if project.Kind == "e2e" && task != "test" {
 			exists, err := runner.TaskExists(ctx, directory, task)
 			if err != nil {
@@ -644,6 +655,40 @@ func runSelectedProject(ctx context.Context, root string, project CIPlatformProj
 			}
 			if !exists {
 				continue
+			}
+			if err := runner.Run(ctx, directory, nil, "mise", "run", task); err != nil {
+				return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
+			}
+			continue
+		}
+		if isStaticAnalysisHook(task) {
+			exists, err := runner.TaskExists(ctx, directory, task)
+			if err != nil {
+				return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
+			}
+			if !exists {
+				defaults, ok, defErr := StaticAnalysisDefaultsForProject(root, project.Path, manifest)
+				if defErr != nil {
+					return fmt.Errorf("project %s platform %s: %w", project.Name, platform, defErr)
+				}
+				if ok && defaults.Commands[task] != "" {
+					cleanup, fbErr := writeTemporaryFallbackFiles(directory, defaults.FallbackFiles)
+					if fbErr != nil {
+						return fmt.Errorf("project %s platform %s: %w", project.Name, platform, fbErr)
+					}
+					toolSpecs := staticAnalysisToolSpecs(defaults.Tools)
+					execArgs := append([]string{"exec"}, toolSpecs...)
+					execArgs = append(execArgs, "--", "sh", "-c", defaults.Commands[task])
+					runErr := runner.Run(ctx, directory, nil, "mise", execArgs...)
+					cleanup()
+					if runErr != nil {
+						return fmt.Errorf("project %s platform %s: %w", project.Name, platform, runErr)
+					}
+					continue
+				}
+				if task == "cyclo" {
+					continue
+				}
 			}
 		}
 		if err := runner.Run(ctx, directory, nil, "mise", "run", task); err != nil {
@@ -963,6 +1008,7 @@ func ciTasks(flow CIFlow, target string) []ciTask {
 			{name: "format"},
 			{name: "format:check"},
 			{name: "lint"},
+			{name: "cyclo", optional: true},
 		}
 	case CIFlowOnMerge:
 		return []ciTask{
@@ -971,6 +1017,7 @@ func ciTasks(flow CIFlow, target string) []ciTask {
 			{name: "format"},
 			{name: "format:check"},
 			{name: "lint"},
+			{name: "cyclo", optional: true},
 		}
 	case CIFlowOnDeploy:
 		return []ciTask{
@@ -1045,4 +1092,13 @@ func findPublicationDestinations(root string, manifest Config, hasNative bool) (
 		hasGitHubRelease = true
 	}
 	return hasGitHubRelease, hasPublishablePackages
+}
+
+func hasGitSubmodules(root string) bool {
+	path := filepath.Join(root, ".gitmodules")
+	if err := rejectSymlinkComponents(root, path); err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }

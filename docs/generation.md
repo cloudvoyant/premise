@@ -84,7 +84,7 @@ After validation, Premise writes the planned root files and renames the staged p
 
 - [Overall Premise Architecture](architecture.md)
 - [User Guide](guides/README.md)
-- [ADR 0003: Focused template-root merge policies](../adr/0003-template-root-merging.md)
+- [ADR 0003: Focused template-root merge policies](../adr/0003-template-root-merging/ADR.md)
 - [Mise configuration](https://mise.jdx.dev/configuration.html)
 - [Git attributes](https://git-scm.com/docs/gitattributes)
 - [Git ignore](https://git-scm.com/docs/gitignore)

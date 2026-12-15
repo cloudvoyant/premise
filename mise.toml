@@ -148,6 +148,13 @@ gocyclo -over 30 -ignore '_test\.go$' libs/core/backends libs/core/merge.go libs
 shellcheck install.sh
 '''
 
+[tasks.cyclo]
+description = "Run cyclomatic complexity checks across workspace packages"
+run = '''
+gocyclo -over 25 -ignore '_test\.go$' apps/premise
+gocyclo -over 30 -ignore '_test\.go$' libs/core/backends libs/core/merge.go libs/core/misex.go libs/core/generate.go
+'''
+
 [tasks."publish:rc"]
 description = "Report Git-tag publication for Go source"
 run = 'echo "Go source uses the shared repository RC tag; no registry upload is needed."'

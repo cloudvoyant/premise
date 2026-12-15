@@ -32,6 +32,8 @@ jobs:
       has_infra: ${{ steps.plan.outputs.has_infra }}
       has_env_infra: ${{ steps.plan.outputs.has_env_infra }}
       has_shared_infra: ${{ steps.plan.outputs.has_shared_infra }}
+      has_submodules: ${{ steps.plan.outputs.has_submodules }}
+      submodules: ${{ steps.plan.outputs.submodules }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -55,13 +57,17 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.branch || github.sha }}
+          submodules: ${{ needs.plan.outputs.submodules }}
           persist-credentials: false
       - uses: ./
         with:
           setup-only: true
           install-premise: build
       - name: Authenticate infrastructure providers
-        run: mise exec -- pm infra auth --ci --env-file "$GITHUB_ENV"
+        env:
+          PM_CI_VARS: ${{ toJSON(vars) }}
+          PREMISE_CI_SECRETS: ${{ secrets.PREMISE_CI_SECRETS }}
+        run: mise exec -- pm infra auth --ci --env "$PM_ENV" --env-file "$GITHUB_ENV"
       - name: Inspect environment
         if: inputs.environment != 'shared'
         id: infrastructure

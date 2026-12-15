@@ -104,6 +104,12 @@ outputs:
   has_publishable_packages:
     description: "Whether the workspace has publishable registry packages"
     value: ${{ steps.schedule.outputs.has_publishable_packages }}
+  has_submodules:
+    description: "Whether the repository declares Git submodules in .gitmodules"
+    value: ${{ steps.schedule.outputs.has_submodules }}
+  submodules:
+    description: "Checkout submodules setting (recursive or false)"
+    value: ${{ steps.schedule.outputs.submodules }}
   has_migrations:
     description: "Whether the CI plan includes application migrations"
     value: ${{ steps.schedule.outputs.has_migrations }}
@@ -170,6 +176,7 @@ runs:
           hashFiles('Cargo.lock', 'go.sum', 'bun.lock*',
           'apps/**/Cargo.lock', 'apps/**/go.sum', 'apps/**/bun.lock*',
           'libs/**/Cargo.lock', 'libs/**/go.sum', 'libs/**/bun.lock*',
+          'e2e/**/Cargo.lock', 'e2e/**/go.sum', 'e2e/**/bun.lock*',
           'templates/**/Cargo.lock', 'templates/**/go.sum',
           'templates/**/bun.lock*') }}-${{ github.run_id }}-${{ github.job }}
         restore-keys: >-
@@ -178,6 +185,7 @@ runs:
           hashFiles('Cargo.lock', 'go.sum', 'bun.lock*',
           'apps/**/Cargo.lock', 'apps/**/go.sum', 'apps/**/bun.lock*',
           'libs/**/Cargo.lock', 'libs/**/go.sum', 'libs/**/bun.lock*',
+          'e2e/**/Cargo.lock', 'e2e/**/go.sum', 'e2e/**/bun.lock*',
           'templates/**/Cargo.lock', 'templates/**/go.sum',
           'templates/**/bun.lock*') }}-
         path: |
@@ -192,6 +200,7 @@ runs:
           templates/*/target
           apps/*/target
           libs/*/target
+          e2e/*/target
 
     - name: Install premise
       shell: bash

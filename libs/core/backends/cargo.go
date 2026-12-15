@@ -150,6 +150,45 @@ func (Cargo) PreflightPublication(ctx context.Context, root, version, task strin
 // SupportsPackages reports that Cargo publishes registry packages.
 func (Cargo) SupportsPackages() bool { return true }
 
+// StaticAnalysisDefaults supplies Cargo rustfmt/clippy tools, fallback clippy.toml, and default hooks.
+func (Cargo) StaticAnalysisDefaults(root, projectPath string) (core.StaticAnalysisDefaults, bool, error) {
+	dir := filepath.Join(root, filepath.FromSlash(projectPath))
+	cargoToml := filepath.Join(dir, "Cargo.toml")
+	pkg, found, err := core.ReadCargoPackage(cargoToml)
+	if err != nil {
+		return core.StaticAnalysisDefaults{}, false, err
+	}
+	if !found {
+		if _, statErr := os.Stat(cargoToml); statErr != nil {
+			if os.IsNotExist(statErr) {
+				return core.StaticAnalysisDefaults{}, false, nil
+			}
+			return core.StaticAnalysisDefaults{}, false, statErr
+		}
+	}
+	fallback := map[string]string{}
+	if !anyFileExists(dir, root, "clippy.toml", ".clippy.toml") {
+		fallback["clippy.toml"] = "cognitive-complexity-threshold = 15\n"
+	}
+	pkgFlag := ""
+	if pkg.Name != "" {
+		pkgFlag = " -p " + pkg.Name
+	}
+	return core.StaticAnalysisDefaults{
+		Tools: map[string]string{
+			"rust": "stable",
+		},
+		FallbackFiles: fallback,
+		Commands: map[string]string{
+			"format":       "cargo fmt" + pkgFlag,
+			"format:check": "cargo fmt" + pkgFlag + " -- --check",
+			"lint":         "cargo clippy" + pkgFlag + " --all-targets -- -D warnings",
+			"lint:fix":     "cargo clippy" + pkgFlag + " --all-targets --fix --allow-dirty --allow-staged",
+			"cyclo":        "cargo clippy" + pkgFlag + " --all-targets -- -D clippy::cognitive_complexity",
+		},
+	}, true, nil
+}
+
 // PublishPackages publishes every eligible Cargo package after a complete preflight.
 func (Cargo) PublishPackages(ctx context.Context, root, version, task string, stdout, stderr io.Writer) error {
 	return publishCargoPackages(ctx, root, version, task, stdout, stderr)

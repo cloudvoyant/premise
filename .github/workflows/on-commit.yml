@@ -35,6 +35,8 @@ jobs:
       has_shared_infra: ${{ steps.plan.outputs.has_shared_infra }}
       has_github_release: ${{ steps.plan.outputs.has_github_release }}
       has_publishable_packages: ${{ steps.plan.outputs.has_publishable_packages }}
+      has_submodules: ${{ steps.plan.outputs.has_submodules }}
+      submodules: ${{ steps.plan.outputs.submodules }}
       version: ${{ steps.plan.outputs.release_version }}
     steps:
       - uses: actions/checkout@v6
@@ -49,6 +51,9 @@ jobs:
           flow: on-commit
           release: auto
           install-premise: build
+      - name: Initialize submodules before matrix root hooks
+        if: steps.plan.outputs.mode == 'matrix' && steps.plan.outputs.submodules == 'recursive'
+        run: git submodule update --init --recursive
       - name: Run the root hook once before matrix rows
         if: steps.plan.outputs.mode == 'matrix'
         uses: ./
@@ -70,6 +75,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          submodules: ${{ needs.plan.outputs.submodules }}
           persist-credentials: false
       - name: Run complete flow
         uses: ./
@@ -102,6 +108,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          submodules: ${{ needs.plan.outputs.submodules }}
           persist-credentials: false
       - name: Run scoped complete flow
         uses: ./
@@ -228,13 +235,17 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          submodules: ${{ needs.plan.outputs.submodules }}
           persist-credentials: false
       - uses: ./
         with:
           setup-only: true
           install-premise: build
       - name: Authenticate infrastructure providers
-        run: mise exec -- pm infra auth --ci --env-file "$GITHUB_ENV"
+        env:
+          PM_CI_VARS: ${{ toJSON(vars) }}
+          PREMISE_CI_SECRETS: ${{ secrets.PREMISE_CI_SECRETS }}
+        run: mise exec -- pm infra auth --ci --env "$PM_ENV" --env-file "$GITHUB_ENV"
       - name: Inspect environment
         id: infrastructure
         run: |

@@ -8,7 +8,7 @@ pm ci plan --flow on-commit --json
 pm projects ls --flow on-commit --json
 ```
 
-The flow runs project checks. The plan reports the required runners without running tasks. CI uses the same commands and can create separate project/platform jobs. See [CI](../modules/ci.md).
+The flow runs project checks including `build`, `test`, `format:check`, `lint`, and `cyclo`. When a project does not define its own `format`, `lint`, or `cyclo` task in `mise.toml`, supported `go`, `bun`, and `cargo` backends supply built-in defaults and tools while project tasks always win. When `.gitmodules` is present at the repository root, `pm ci plan` emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively across all jobs with zero `premise.yaml` fields. See [CI](../modules/ci.md).
 
 ## Branches, merges, and manual deployment
 

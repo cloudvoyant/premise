@@ -130,6 +130,45 @@ func (Bun) PreflightPublication(ctx context.Context, root, version, task string)
 // SupportsPackages reports that Bun publishes registry packages.
 func (Bun) SupportsPackages() bool { return true }
 
+// StaticAnalysisDefaults supplies Bun oxlint/oxfmt tools, fallback configs, and default hooks.
+func (Bun) StaticAnalysisDefaults(root, projectPath string) (core.StaticAnalysisDefaults, bool, error) {
+	dir := filepath.Join(root, filepath.FromSlash(projectPath))
+	if _, err := os.Stat(filepath.Join(dir, "package.json")); err != nil {
+		if os.IsNotExist(err) {
+			return core.StaticAnalysisDefaults{}, false, nil
+		}
+		return core.StaticAnalysisDefaults{}, false, err
+	}
+	if !directoryHasJSOrTSFiles(dir) {
+		return core.StaticAnalysisDefaults{}, false, nil
+	}
+	fallback := map[string]string{}
+	if !anyFileExists(dir, root, ".oxlintrc.json", "oxlint.json") {
+		fallback[".oxlintrc.json"] = "{\n  \"rules\": {\n    \"complexity\": [\"warn\", { \"max\": 15 }]\n  }\n}\n"
+	}
+	if !anyFileExists(dir, root, ".oxfmtrc.json", "oxfmt.json") {
+		fallback[".oxfmtrc.json"] = "{}\n"
+	}
+	lintCmd := "oxlint ."
+	if _, err := os.Stat(filepath.Join(dir, "tsconfig.json")); err == nil {
+		lintCmd = "oxlint . && bun x tsc --noEmit"
+	}
+	return core.StaticAnalysisDefaults{
+		Tools: map[string]string{
+			"npm:oxlint": "latest",
+			"npm:oxfmt":  "latest",
+		},
+		FallbackFiles: fallback,
+		Commands: map[string]string{
+			"format":       "oxfmt --write .",
+			"format:check": "oxfmt --check .",
+			"lint":         lintCmd,
+			"lint:fix":     "oxlint --fix .",
+			"cyclo":        "oxlint --deny complexity .",
+		},
+	}, true, nil
+}
+
 // PublishPackages publishes every eligible Bun package after a complete preflight.
 func (Bun) PublishPackages(ctx context.Context, root, version, task string, stdout, stderr io.Writer) error {
 	return publishBunPackages(ctx, root, version, task, stdout, stderr)
@@ -614,6 +653,29 @@ func writeBunCredentials(scope, token string) (string, error) {
 		return "", fmt.Errorf("write npm credentials: %w", err)
 	}
 	return path, nil
+}
+
+func directoryHasJSOrTSFiles(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if name == ".git" || name == "node_modules" || name == "dist" || name == "build" || name == ".svelte-kit" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 func parseBunPackageJSON(data []byte) (map[string]any, error) {

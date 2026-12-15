@@ -5,11 +5,12 @@
  */
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   configureLiveInfraWorkspace,
   copyScaffold,
   usePremiseHarness,
+  useSuiteHarness,
   type LiveInfraContext,
 } from "../../libs/testutils/fixtures.js";
 import { isLiveOrRecordMode, isReplayMode } from "../../libs/testutils/mode.js";
@@ -161,6 +162,117 @@ describe("premise infra", { tags: ["e2e", "cli", "infra", "pulumi"] }, () => {
           await h.writeManifest();
         },
       );
+    });
+
+    describe(
+      "When authenticating with PM_CI_VARS, PREMISE_CI_SECRETS, and GitHub OIDC URL",
+      { tags: ["gcp", "replay"] },
+      () => {
+        const suite = useSuiteHarness("infra_auth_url_oidc_and_secrets", import.meta.filename);
+        let authStdout = "";
+        let envFileContent = "";
+        let credContent = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/minimal-03"), h.workspace);
+          const envFile = join(h.outputDir, "ci-url.env");
+          await writeFile(envFile, "", "utf8");
+          const env: Record<string, string | undefined> = {
+            GOOGLE_APPLICATION_CREDENTIALS: "",
+            CI_OIDC_TOKEN_FILE: "",
+            GCP_WORKLOAD_IDENTITY_PROVIDER: "",
+            GCP_SERVICE_ACCOUNT: "",
+            ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.githubusercontent.com/id",
+            ACTIONS_ID_TOKEN_REQUEST_TOKEN: "gh-oidc-bearer-secret",
+            PM_CI_VARS: JSON.stringify({
+              GCP_WORKLOAD_IDENTITY_PROVIDER:
+                "projects/547304404433/locations/global/workloadIdentityPools/github/providers/premise",
+              GCP_SERVICE_ACCOUNT: "premise-ci@cloudvoyant-premise.iam.gserviceaccount.com",
+              VERCEL_TEAM_ID: "team_e2e_123",
+            }),
+            PREMISE_CI_SECRETS: JSON.stringify({
+              OPENBASE: "VERCEL_TOKEN=tok-vercel-e2e\nNEON_API_KEY=tok-neon-e2e",
+              SESSION_SECRET: "sess-e2e-secret",
+            }),
+          };
+          if (isReplayMode()) {
+            const shimBin = await installGcloudOidcReplayShim(h);
+            env.PATH = `${shimBin}:${process.env.PATH ?? ""}`;
+          }
+          const res = await h.pm(
+            ["infra", "auth", "--ci", "--env", "preview", "--env-file", envFile],
+            { env },
+          );
+          authStdout = res.stdout;
+          envFileContent = await readFile(envFile, "utf8");
+          const match = envFileContent.match(/^GOOGLE_APPLICATION_CREDENTIALS=(.+)$/m);
+          if (match) {
+            credContent = await readFile(match[1].trim(), "utf8");
+          }
+          await h.writeManifest();
+        });
+
+        it("It should write a URL-sourced external_account credential file", () => {
+          expect(credContent).toContain("external_account");
+          expect(credContent).toContain("https://token.actions.githubusercontent.com/id");
+        });
+
+        it("It should write expanded CI vars and secrets into the env file", () => {
+          expect(envFileContent).toContain("VERCEL_TEAM_ID=team_e2e_123\n");
+          expect(envFileContent).toContain("VERCEL_TOKEN=tok-vercel-e2e\n");
+          expect(envFileContent).toContain("NEON_API_KEY=tok-neon-e2e\n");
+          expect(envFileContent).toContain("SESSION_SECRET=sess-e2e-secret\n");
+        });
+
+        it("It should emit ::add-mask:: for secrets without masking non-secret CI vars", () => {
+          expect(authStdout).toContain("::add-mask::tok-vercel-e2e\n");
+          expect(authStdout).toContain("::add-mask::tok-neon-e2e\n");
+          expect(authStdout).toContain("::add-mask::sess-e2e-secret\n");
+          expect(authStdout).not.toContain("::add-mask::team_e2e_123");
+        });
+      },
+    );
+
+    describe("Given global Premise configuration", { tags: ["replay"] }, () => {
+      describe("When running pm config set and pm config show", () => {
+        const suite = useSuiteHarness("global_config_set_show", import.meta.filename);
+        let configPath = "";
+        let configFileText = "";
+        let showOutput = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          configPath = join(h.outputDir, "premise-config.yaml");
+          const env = {
+            PREMISE_CONFIG: configPath,
+            PM_BACKEND_PROVIDER: "",
+            PM_BACKEND_GCP_PROJECT: "",
+            GCP_PROJECT: "",
+            PM_BACKEND_GCP_ACCOUNT: "",
+            PM_BACKEND_GCP_LOCATION: "",
+            PM_BACKEND_GCP_CI_SERVICE_ACCOUNT: "",
+            GCP_SERVICE_ACCOUNT: "",
+          };
+          await h.pm(["config", "set", "backend.provider", "gcp"], { env });
+          await h.pm(["config", "set", "backend.gcp.account", "ops@cloudvoyant.com"], { env });
+          await h.pm(["config", "set", "backend.gcp.project", "cloudvoyant-premise"], { env });
+          showOutput = (await h.pm(["config", "show"], { env })).stdout;
+          configFileText = await readFile(configPath, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should write backend provider, account, and project to global configuration", () => {
+          expect(configFileText).toContain("provider: gcp");
+          expect(configFileText).toContain("account: ops@cloudvoyant.com");
+          expect(configFileText).toContain("project: cloudvoyant-premise");
+        });
+
+        it("It should print the saved configuration", () => {
+          expect(showOutput).toContain("provider: gcp");
+          expect(showOutput).toContain("project: cloudvoyant-premise");
+        });
+      });
     });
 
     describe("When setting up", () => {

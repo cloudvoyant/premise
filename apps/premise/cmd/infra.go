@@ -3,10 +3,10 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"sort"
-	"strings"
+	"path/filepath"
 
 	core "github.com/cloudvoyant/premise/libs/core"
+	"github.com/cloudvoyant/premise/libs/core/providers"
 	"github.com/spf13/cobra"
 )
 
@@ -253,39 +253,44 @@ func InfraAuthCommand() *cobra.Command {
 				return err
 			}
 			ci, _ := cmd.Flags().GetBool("ci")
-			values, err := core.AuthenticateInfrastructure(cmd.Context(), root, ci, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			envName, _ := cmd.Flags().GetString("env")
+			if envName == "" {
+				envName = os.Getenv("PM_ENV")
+			}
+			result, err := core.AuthenticateInfrastructureWithSecrets(cmd.Context(), root, ci, envName, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
+			}
+			ciProviderName := "github"
+			if manifest, manifestErr := core.LoadManifest(filepath.Join(root, core.ManifestFilename)); manifestErr == nil && manifest.Workspace.Providers.CI != "" {
+				ciProviderName = manifest.Workspace.Providers.CI
+			}
+			ciProvider, err := providers.CIOutputProvider(ciProviderName)
+			if err != nil {
+				return err
+			}
+			if ci {
+				for _, secret := range result.Masked {
+					if err := ciProvider.MaskValue(cmd.OutOrStdout(), secret); err != nil {
+						return err
+					}
+				}
 			}
 			path, _ := cmd.Flags().GetString("env-file")
 			if path == "" {
 				return nil
-			}
-			for key, value := range values {
-				if strings.ContainsAny(key+value, "\r\n") {
-					return fmt.Errorf("invalid credential path")
-				}
 			}
 			file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 			if err != nil {
 				return err
 			}
 			defer file.Close()
-			keys := make([]string, 0, len(values))
-			for key := range values {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			for _, key := range keys {
-				if _, err := fmt.Fprintf(file, "%s=%s\n", key, values[key]); err != nil {
-					return err
-				}
-			}
-			return nil
+			return ciProvider.WriteEnv(file, result.Env)
 		},
 	}
 	command.Flags().Bool("ci", false, "Use CI identity instead of interactive OAuth")
-	command.Flags().String("env-file", "", "Append credential paths to the CI environment file")
+	command.Flags().String("env", "", "Environment profile for root fnox.toml resolution (defaults to PM_ENV)")
+	command.Flags().String("env-file", "", "Append credential paths and resolved secrets to the CI environment file")
 	return command
 }
 

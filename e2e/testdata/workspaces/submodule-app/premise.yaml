@@ -1,0 +1,19 @@
+workspace:
+  name: submodule-app
+  schema-version: "0.3"
+  infra:
+    backend: gs://submodule-app-state
+  deployment:
+    applications:
+      - project: web
+        path: apps/web
+        migrate: migrate
+        deploy: deploy
+        health: health
+        rollback: rollback
+        e2e: e2e
+      - project: sub-service
+        path: submodules/vendor/apps/service
+        migrate: migrate
+        health: health
+        rollback: rollback

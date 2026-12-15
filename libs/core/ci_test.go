@@ -723,3 +723,64 @@ func writeCIProject(t *testing.T, templates []Template, monorepo bool) string {
 	}
 	return root
 }
+
+func TestCIPlanSubmoduleDetection(t *testing.T) {
+	setupApp := func(t *testing.T, root string) {
+		t.Helper()
+		appDir := filepath.Join(root, "apps", "web")
+		if err := os.MkdirAll(appDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(appDir, "mise.toml"), []byte("[tasks.build]\nrun = 'true'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("when .gitmodules is present", func(t *testing.T) {
+		root := writeCIProject(t, nil, true)
+		setupApp(t, root)
+		if err := os.WriteFile(filepath.Join(root, ".gitmodules"), []byte("[submodule \"submodules/difflab\"]\n\tpath = submodules/difflab\n\turl = https://github.com/difflab-io/difflab.git\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		plan, planErr := PlanCISchedule(t.Context(), root, manifest, CIFlowOnCommit, "", "")
+		var outputs bytes.Buffer
+		writeErr := WriteCIPlanOutputs(&outputs, "github", plan)
+
+		t.Run("it emits has_submodules=true and submodules=recursive", func(t *testing.T) {
+			if planErr != nil || writeErr != nil {
+				t.Fatalf("planErr=%v writeErr=%v", planErr, writeErr)
+			}
+			if !plan.HasSubmodules || plan.Submodules != "recursive" {
+				t.Fatalf("got HasSubmodules=%v Submodules=%q", plan.HasSubmodules, plan.Submodules)
+			}
+			if !strings.Contains(outputs.String(), "has_submodules=true\n") || !strings.Contains(outputs.String(), "submodules=recursive\n") {
+				t.Fatalf("unexpected outputs:\n%s", outputs.String())
+			}
+		})
+	})
+
+	t.Run("when .gitmodules is absent", func(t *testing.T) {
+		root := writeCIProject(t, nil, true)
+		setupApp(t, root)
+		manifest, err := LoadManifest(filepath.Join(root, ManifestFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		plan, planErr := PlanCISchedule(t.Context(), root, manifest, CIFlowOnCommit, "", "")
+
+		t.Run("it emits has_submodules=false and submodules=false", func(t *testing.T) {
+			if planErr != nil {
+				t.Fatal(planErr)
+			}
+			if plan.HasSubmodules || plan.Submodules != "false" {
+				t.Fatalf("got HasSubmodules=%v Submodules=%q", plan.HasSubmodules, plan.Submodules)
+			}
+		})
+	})
+}

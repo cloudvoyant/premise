@@ -925,3 +925,39 @@ func useUnpublishedNPMVersions(t *testing.T) {
 	http.DefaultTransport = unpublishedNPMTransport{fallback: previous}
 	t.Cleanup(func() { http.DefaultTransport = previous })
 }
+
+func TestBunStaticAnalysisDefaults(t *testing.T) {
+	t.Run("when a Bun project has package.json and tsconfig.json without linter configs", func(t *testing.T) {
+		root := t.TempDir()
+		projectDir := filepath.Join(root, "apps", "web")
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(projectDir, "package.json"), []byte(`{"name":"web"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(projectDir, "tsconfig.json"), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(projectDir, "index.ts"), []byte("export const ok = true;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		defaults, ok, err := (Bun{}).StaticAnalysisDefaults(root, "apps/web")
+
+		t.Run("it supplies oxlint/oxfmt tools, fallback configs, tsc lint, and complexity cyclo", func(t *testing.T) {
+			if err != nil || !ok {
+				t.Fatalf("got (%v, %v)", ok, err)
+			}
+			if defaults.Tools["npm:oxlint"] == "" || defaults.Tools["npm:oxfmt"] == "" {
+				t.Fatalf("missing Bun tools: %#v", defaults.Tools)
+			}
+			if defaults.FallbackFiles[".oxlintrc.json"] == "" || defaults.FallbackFiles[".oxfmtrc.json"] == "" {
+				t.Fatalf("missing fallback files: %#v", defaults.FallbackFiles)
+			}
+			if !strings.Contains(defaults.Commands["lint"], "tsc --noEmit") || !strings.Contains(defaults.Commands["cyclo"], "oxlint --deny complexity") {
+				t.Fatalf("unexpected commands: %#v", defaults.Commands)
+			}
+		})
+	})
+}

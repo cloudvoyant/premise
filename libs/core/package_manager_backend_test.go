@@ -184,3 +184,6 @@ func (p testPackageManager) CreateGoReleaserConfig(_ string, _ Config) (string, 
 }
 
 func (p testPackageManager) PublishesFromGitTag() bool { return p.repositoryPackages }
+func (p testPackageManager) StaticAnalysisDefaults(_, _ string) (StaticAnalysisDefaults, bool, error) {
+	return StaticAnalysisDefaults{}, false, nil
+}

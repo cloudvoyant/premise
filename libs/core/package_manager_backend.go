@@ -82,6 +82,18 @@ type PackageManagerBackend interface {
 
 	// PublishPackages publishes all eligible packages in the workspace.
 	PublishPackages(context.Context, string, string, string, io.Writer, io.Writer) error
+
+	// StaticAnalysisDefaults supplies built-in linter tools, fallback configuration files,
+	// and default static-analysis commands for a project directory when applicable.
+	StaticAnalysisDefaults(root, projectPath string) (StaticAnalysisDefaults, bool, error)
+}
+
+// StaticAnalysisDefaults describes backend-provided linter tools, fallback config files,
+// and default format, lint, and cyclomatic complexity commands.
+type StaticAnalysisDefaults struct {
+	Tools         map[string]string
+	FallbackFiles map[string]string
+	Commands      map[string]string
 }
 
 // Dependency is the manifest-independent form consumed by the merge module.
@@ -238,6 +250,41 @@ func TopologicalOrder(nodes []string, deps map[string][]string) ([]string, error
 		}
 	}
 	return out, nil
+}
+
+// StaticAnalysisDefaultsForProject returns the first matching backend's static-analysis defaults
+// for a project directory, considering declared package managers first and registered backends second.
+func StaticAnalysisDefaultsForProject(root, projectPath string, manifest Config) (StaticAnalysisDefaults, bool, error) {
+	var candidates []PackageManagerBackend
+	if len(manifest.Workspace.PackageManagers) > 0 {
+		declared, err := packageManagersForConfig(manifest)
+		if err != nil {
+			return StaticAnalysisDefaults{}, false, err
+		}
+		candidates = append(candidates, declared...)
+	}
+	packageManagerRegistry.RLock()
+	registered := append([]PackageManagerBackend(nil), packageManagerRegistry.plugins...)
+	packageManagerRegistry.RUnlock()
+	seen := map[string]bool{}
+	for _, plugin := range candidates {
+		seen[plugin.ID()] = true
+	}
+	for _, plugin := range registered {
+		if !seen[plugin.ID()] {
+			candidates = append(candidates, plugin)
+		}
+	}
+	for _, plugin := range candidates {
+		defaults, ok, err := plugin.StaticAnalysisDefaults(root, projectPath)
+		if err != nil {
+			return StaticAnalysisDefaults{}, false, err
+		}
+		if ok {
+			return defaults, true, nil
+		}
+	}
+	return StaticAnalysisDefaults{}, false, nil
 }
 
 // Private helpers ------------------------------------------------------------

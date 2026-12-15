@@ -223,9 +223,25 @@ func resolveExplicitDeploymentTargets(root string, manifest Config) ([]deploymen
 			}
 			relPath = project.Path
 		}
-		directory, err := TemplateDirectory(root, relPath)
-		if err != nil {
-			return nil, err
+		var directory string
+		if relPath == "." {
+			directory = filepath.Clean(root)
+		} else {
+			var err error
+			directory, err = TemplateDirectory(root, relPath)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) || !hasGitSubmodules(root) {
+					return nil, err
+				}
+				if valErr := validateTemplatePath(relPath); valErr != nil {
+					return nil, valErr
+				}
+				candidate := filepath.Join(filepath.Clean(root), filepath.FromSlash(relPath))
+				if symErr := rejectSymlinkComponents(root, candidate); symErr != nil {
+					return nil, symErr
+				}
+				directory = candidate
+			}
 		}
 		migrateTask := app.Migrate
 		if migrateTask == "" {
