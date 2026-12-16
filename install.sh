@@ -59,7 +59,12 @@ if [[ -n "${VERSION:-}" ]]; then
 else
     echo "Fetching latest $PROJECT release..."
     LATEST_URL="${PREMISE_RELEASE_API_URL:-https://api.github.com/repos/$REPO/releases/latest}"
-    if ! curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$LATEST_URL" -o "$TMP_DIR/release.json"; then
+    AUTH_TOKEN="${PREMISE_GITHUB_TOKEN:-${GITHUB_TOKEN:-${GH_TOKEN:-}}}"
+    CURL_AUTH_ARGS=()
+    if [[ -n "$AUTH_TOKEN" ]]; then
+        CURL_AUTH_ARGS=(-H "Authorization: Bearer $AUTH_TOKEN" -H "X-GitHub-Api-Version: 2022-11-28")
+    fi
+    if ! curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "${CURL_AUTH_ARGS[@]}" "$LATEST_URL" -o "$TMP_DIR/release.json"; then
         echo "Could not fetch the latest Premise release. Check GitHub access, retry, or pass a version to pm update." >&2
         exit 1
     fi

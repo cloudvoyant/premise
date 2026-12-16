@@ -89,7 +89,7 @@ func CIRunner(platform string) (string, error) {
 	case "linux":
 		return "ubuntu-22.04", nil
 	case "macos":
-		return "macos-14", nil
+		return "macos-latest", nil
 	case "windows":
 		return "windows-2022", nil
 	default:
@@ -667,26 +667,13 @@ func runSelectedProject(ctx context.Context, root string, project CIPlatformProj
 				return fmt.Errorf("project %s platform %s: %w", project.Name, platform, err)
 			}
 			if !exists {
-				defaults, ok, defErr := StaticAnalysisDefaultsForProject(root, project.Path, manifest)
+				ran, defErr := executeStaticAnalysisDefaults(root, directory, project.Path, manifest, task, func(args []string) error {
+					return runner.Run(ctx, directory, nil, "mise", args...)
+				})
 				if defErr != nil {
 					return fmt.Errorf("project %s platform %s: %w", project.Name, platform, defErr)
 				}
-				if ok && defaults.Commands[task] != "" {
-					cleanup, fbErr := writeTemporaryFallbackFiles(directory, defaults.FallbackFiles)
-					if fbErr != nil {
-						return fmt.Errorf("project %s platform %s: %w", project.Name, platform, fbErr)
-					}
-					toolSpecs := staticAnalysisToolSpecs(defaults.Tools)
-					execArgs := append([]string{"exec"}, toolSpecs...)
-					execArgs = append(execArgs, "--", "sh", "-c", defaults.Commands[task])
-					runErr := runner.Run(ctx, directory, nil, "mise", execArgs...)
-					cleanup()
-					if runErr != nil {
-						return fmt.Errorf("project %s platform %s: %w", project.Name, platform, runErr)
-					}
-					continue
-				}
-				if task == "cyclo" {
+				if ran || task == "cyclo" {
 					continue
 				}
 			}
@@ -1058,7 +1045,7 @@ func ciTarget(flow CIFlow, environment string) (string, error) {
 }
 
 func findPublicationDestinations(root string, manifest Config, hasNative bool) (hasGitHubRelease, hasPublishablePackages bool) {
-	plugins, err := packageManagersForConfig(manifest)
+	plugins, err := resolvePackageManagers(root, manifest)
 	if err != nil {
 		return true, false
 	}

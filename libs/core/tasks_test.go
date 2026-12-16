@@ -91,6 +91,92 @@ func TestInstallDevToolsInstallsWorkspaceAndProjects(t *testing.T) {
 	}
 }
 
+func TestStaticAnalysisFallbackExecution(t *testing.T) {
+	t.Run("when a project pins rust in mise.toml and runs default cyclo", func(t *testing.T) {
+		root := t.TempDir()
+		projectDir := filepath.Join(root, "apps", "cli")
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "mise.toml"), []byte("[tools]\nrust = \"1.94.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		useTestPackageManagers(t, testPackageManager{
+			id: "cargo",
+			staticDefaults: func(_, _ string) (StaticAnalysisDefaults, bool, error) {
+				return StaticAnalysisDefaults{
+					Tools: map[string]string{"rust": "stable"},
+					Commands: map[string]string{
+						"cyclo": "cargo clippy -p cli --all-targets -- -D clippy::cognitive_complexity",
+					},
+				}, true, nil
+			},
+		})
+		manifest := NewManifest("fixture")
+		var calls [][]string
+
+		ran, err := executeStaticAnalysisDefaults(root, projectDir, "apps/cli", manifest, "cyclo", func(args []string) error {
+			calls = append(calls, append([]string(nil), args...))
+			return nil
+		})
+
+		t.Run("it omits rust@stable and executes cargo directly without sh", func(t *testing.T) {
+			if err != nil || !ran {
+				t.Fatalf("executeStaticAnalysisDefaults() = (%v, %v)", ran, err)
+			}
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 mise exec call, got %d: %#v", len(calls), calls)
+			}
+			got := strings.Join(calls[0], " ")
+			want := "exec -- cargo clippy -p cli --all-targets -- -D clippy::cognitive_complexity"
+			if got != want {
+				t.Fatalf("mise exec args = %q, want %q", got, want)
+			}
+		})
+	})
+
+	t.Run("when a default command chains two stages with &&", func(t *testing.T) {
+		root := t.TempDir()
+		projectDir := filepath.Join(root, "apps", "web")
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		useTestPackageManagers(t, testPackageManager{
+			id: "bun",
+			staticDefaults: func(_, _ string) (StaticAnalysisDefaults, bool, error) {
+				return StaticAnalysisDefaults{
+					Tools: map[string]string{"npm:oxlint": "latest"},
+					Commands: map[string]string{
+						"lint": "oxlint . && bun x tsc --noEmit",
+					},
+				}, true, nil
+			},
+		})
+		manifest := NewManifest("fixture")
+		var calls [][]string
+
+		ran, err := executeStaticAnalysisDefaults(root, projectDir, "apps/web", manifest, "lint", func(args []string) error {
+			calls = append(calls, append([]string(nil), args...))
+			return nil
+		})
+
+		t.Run("it runs each stage sequentially without sh", func(t *testing.T) {
+			if err != nil || !ran {
+				t.Fatalf("executeStaticAnalysisDefaults() = (%v, %v)", ran, err)
+			}
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 mise exec calls, got %d: %#v", len(calls), calls)
+			}
+			if got := strings.Join(calls[0], " "); got != "exec npm:oxlint@latest -- oxlint ." {
+				t.Fatalf("first call = %q", got)
+			}
+			if got := strings.Join(calls[1], " "); got != "exec npm:oxlint@latest -- bun x tsc --noEmit" {
+				t.Fatalf("second call = %q", got)
+			}
+		})
+	})
+}
+
 func installMiseTaskShim(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()

@@ -45,6 +45,62 @@ func TestStackNamesSeparateEnvironmentsAndAvoidPreviewCollisions(t *testing.T) {
 	}
 }
 
+func TestInfraEnvironmentStackOverride(t *testing.T) {
+	t.Run("when workspace.infra.environments.shared.stack is configured", func(t *testing.T) {
+		root := t.TempDir()
+		sharedDir := filepath.Join(root, "infra", "platform")
+		if err := os.MkdirAll(sharedDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sharedDir, "Pulumi.yaml"), []byte("name: platform\nruntime: go\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifest := NewManifest("platform")
+		manifest.Workspace.Infra = &Infrastructure{
+			SharedDirectory: "infra/platform",
+			Backend:         "gs://premise-pulumi-backend",
+			Environments: map[string]InfraEnvironment{
+				"shared": {
+					Stack: "platform",
+				},
+			},
+		}
+		if err := SaveManifest(filepath.Join(root, ManifestFilename), manifest); err != nil {
+			t.Fatal(err)
+		}
+
+		resolution, err := ResolveInfrastructure(root, InfraOptions{Environment: "shared"})
+
+		t.Run("it resolves the overridden stack name instead of shared", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("ResolveInfrastructure() error = %v", err)
+			}
+			if resolution.Stack != "platform" {
+				t.Fatalf("Stack = %q, want %q", resolution.Stack, "platform")
+			}
+		})
+	})
+
+	t.Run("when workspace.infra.environments.preview sets stack", func(t *testing.T) {
+		manifest := NewManifest("platform")
+		manifest.Workspace.Infra = &Infrastructure{
+			Environments: map[string]InfraEnvironment{
+				"preview": {
+					Stack: "custom",
+				},
+			},
+		}
+
+		err := manifest.Validate()
+
+		t.Run("it rejects preview stack overrides", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "preview cannot override stack name") {
+				t.Fatalf("Validate() error = %v, want preview stack override error", err)
+			}
+		})
+	})
+}
+
 func TestBackendValidationAllowsRemoteStoresAndRequiresExplicitLocalAccess(t *testing.T) {
 	for _, tc := range []struct {
 		url               string

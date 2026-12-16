@@ -14,7 +14,7 @@ func loadReleaseBackends(root string) (Config, []PackageManagerBackend, error) {
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("load release manifest: %w", err)
 	}
-	plugins, err := packageManagersForConfig(manifest)
+	plugins, err := resolvePackageManagers(root, manifest)
 	if err != nil {
 		return Config{}, nil, err
 	}

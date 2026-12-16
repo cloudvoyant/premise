@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 var ErrProjectNotFound = errors.New("project not found")
@@ -167,6 +168,16 @@ func writeTemporaryFallbackFiles(directory string, files map[string]string) (fun
 }
 
 func runStaticAnalysisFallback(ctx context.Context, root, directory, projectPath string, manifest Config, task string, runner miseRunner) (bool, error) {
+	ran, err := executeStaticAnalysisDefaults(root, directory, projectPath, manifest, task, func(args []string) error {
+		return runner.run(ctx, directory, nil, args...)
+	})
+	if err != nil {
+		return ran, fmt.Errorf("backend default %s: %w", task, err)
+	}
+	return ran, nil
+}
+
+func executeStaticAnalysisDefaults(root, directory, projectPath string, manifest Config, task string, execMise func([]string) error) (bool, error) {
 	defaults, ok, err := StaticAnalysisDefaultsForProject(root, projectPath, manifest)
 	if err != nil || !ok {
 		return false, err
@@ -175,18 +186,107 @@ func runStaticAnalysisFallback(ctx context.Context, root, directory, projectPath
 	if !exists || cmdText == "" {
 		return false, nil
 	}
+	stages, err := splitStaticAnalysisStages(cmdText)
+	if err != nil {
+		return true, err
+	}
 	cleanup, err := writeTemporaryFallbackFiles(directory, defaults.FallbackFiles)
 	if err != nil {
 		return true, err
 	}
 	defer cleanup()
-	toolSpecs := staticAnalysisToolSpecs(defaults.Tools)
-	args := append([]string{"exec"}, toolSpecs...)
-	args = append(args, "--", "sh", "-c", cmdText)
-	if err := runner.run(ctx, directory, nil, args...); err != nil {
-		return true, fmt.Errorf("backend default %s: %w", task, err)
+	tools := filterUndeclaredStaticTools(root, projectPath, defaults.Tools)
+	toolSpecs := staticAnalysisToolSpecs(tools)
+	for _, stage := range stages {
+		args := append([]string{"exec"}, toolSpecs...)
+		args = append(args, "--")
+		args = append(args, stage...)
+		if err := execMise(args); err != nil {
+			return true, err
+		}
 	}
 	return true, nil
+}
+
+func filterUndeclaredStaticTools(root, projectPath string, tools map[string]string) map[string]string {
+	if len(tools) == 0 {
+		return nil
+	}
+	declared := collectDeclaredMiseTools(root, []Project{{Path: projectPath}})
+	filtered := make(map[string]string, len(tools))
+	for name, version := range tools {
+		if declared[name] {
+			continue
+		}
+		filtered[name] = version
+	}
+	return filtered
+}
+
+func splitStaticAnalysisStages(cmdText string) ([][]string, error) {
+	parts := strings.Split(cmdText, "&&")
+	stages := make([][]string, 0, len(parts))
+	for _, part := range parts {
+		argv, err := parseStaticAnalysisArgv(part)
+		if err != nil {
+			return nil, err
+		}
+		if len(argv) == 0 {
+			continue
+		}
+		stages = append(stages, argv)
+	}
+	if len(stages) == 0 {
+		return nil, fmt.Errorf("empty static analysis command %q", cmdText)
+	}
+	return stages, nil
+}
+
+func parseStaticAnalysisArgv(input string) ([]string, error) {
+	var args []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+	hasToken := false
+	for i := 0; i < len(input); i++ {
+		ch := input[i]
+		switch {
+		case inSingle:
+			if ch == '\'' {
+				inSingle = false
+			} else {
+				current.WriteByte(ch)
+			}
+		case inDouble:
+			if ch == '"' {
+				inDouble = false
+			} else {
+				current.WriteByte(ch)
+			}
+		case ch == '\'':
+			inSingle = true
+			hasToken = true
+		case ch == '"':
+			inDouble = true
+			hasToken = true
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			if hasToken {
+				args = append(args, current.String())
+				current.Reset()
+				hasToken = false
+			}
+		default:
+			current.WriteByte(ch)
+			hasToken = true
+		}
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("unterminated quote in static analysis command %q", input)
+	}
+	if hasToken {
+		args = append(args, current.String())
+	}
+	return args, nil
 }
 
 var commonTasks = []string{

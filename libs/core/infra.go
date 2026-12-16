@@ -81,6 +81,9 @@ func ResolveInfrastructure(root string, options InfraOptions) (InfraResolution, 
 	}
 	env := options.Environment
 	settings := infra.Environments[env]
+	if env != "preview" && strings.TrimSpace(settings.Stack) != "" {
+		stack = strings.TrimSpace(settings.Stack)
+	}
 	name, backendURL, err := resolveInfraBackend(manifest, infra, settings, options.Backend)
 	if err != nil {
 		return InfraResolution{}, err

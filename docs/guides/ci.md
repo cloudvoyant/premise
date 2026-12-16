@@ -29,7 +29,7 @@ $ pm ci plan --flow on-commit --json
   "matrix": [
     { "project": "public-lib", "platform": "linux", "runner": "ubuntu-22.04", "checks": true, "native": false, "artifact": "public-lib-linux" },
     { "project": "cli", "platform": "linux", "runner": "ubuntu-22.04", "checks": true, "native": true, "artifact": "cli-linux" },
-    { "project": "cli", "platform": "macos", "runner": "macos-14", "checks": false, "native": true, "artifact": "cli-macos" },
+    { "project": "cli", "platform": "macos", "runner": "macos-latest", "checks": false, "native": true, "artifact": "cli-macos" },
     { "project": "cli", "platform": "windows", "runner": "windows-2022", "checks": false, "native": true, "artifact": "cli-windows" }
   ],
   "migrations": []

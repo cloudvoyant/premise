@@ -54,11 +54,11 @@ jobs:
           flow: on-merge
           release: ${{ github.event_name == 'push' && 'auto' || 'none' }}
           install-premise: build
-      - name: Initialize submodules before matrix root hooks
-        if: github.event_name == 'push' && steps.plan.outputs.mode == 'matrix' && steps.plan.outputs.submodules == 'recursive'
+      - name: Initialize submodules before root hooks
+        if: github.event_name == 'push' && (steps.plan.outputs.mode == 'matrix' || steps.plan.outputs.mode == 'none') && steps.plan.outputs.submodules == 'recursive'
         run: git submodule update --init --recursive
-      - name: Run the root hook once before matrix rows
-        if: github.event_name == 'push' && steps.plan.outputs.mode == 'matrix'
+      - name: Run the root hook once
+        if: github.event_name == 'push' && (steps.plan.outputs.mode == 'matrix' || steps.plan.outputs.mode == 'none')
         uses: ./
         with:
           command: flow
