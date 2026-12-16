@@ -5,15 +5,13 @@ order: 1
 
 # Configuration Module
 
-## Purpose
+## Overview
 
-The configuration module owns the typed, validated representation of `premise.yaml`. It defines workspace identity, selected package managers, providers, generated projects, template registries, templates, and questionnaire fields.
+The configuration module owns the typed, validated representation of `premise.yaml` and user-level `~/.config/premise/config.yaml`. It defines workspace identity, selected package managers, providers, discovered and declared projects, template registries, infrastructure settings, and release options. It does not inspect native package files, execute tasks, compute versions, or create Git tags.
 
-## Design
+## Usage
 
-### Usage
-
-A minimal schema `0.3` manifest needs only the workspace name and schema version:
+A minimal schema `0.3` manifest needs only `workspace.name` and `workspace.schema-version`:
 
 ```yaml
 workspace:
@@ -21,7 +19,9 @@ workspace:
   schema-version: "0.3"
 ```
 
-When omitted, `workspace.kind` defaults to `monorepo`, and `workspace.providers` defaults to `tools: mise`, `tasks: mise`, `versioning: svu`, and `ci` inferred from `.gitlab-ci.yml` or `.github/workflows` (defaulting to `github`). Legacy `0.2` `workspace.providers.infra` entries remain accepted on read, while infrastructure presence is determined from `workspace.infra` or `infra/{env,shared}/Pulumi.yaml`. On load, `0.3` workspaces also auto-discover projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*`, merging any explicit `workspace.projects` entries by name or path as overrides. Existing `schema-version: "0.2"` manifests remain fully supported, keeping explicit `workspace.projects` authoritative when declared.
+When omitted in schema `0.3`, `workspace.kind` defaults to `monorepo`, `workspace.providers` defaults to `tools: mise`, `tasks: mise`, `versioning: svu`, and `ci` inferred from `.gitlab-ci.yml` or `.github/workflows` (defaulting to `github`). On load, `0.3` workspaces auto-discover projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*`, merging explicit `workspace.projects` entries by name or path as overrides. Existing `0.2` manifests remain supported.
+
+Load, update, and atomically save a manifest from Go:
 
 ```go
 manifest, err := core.LoadManifest(filepath.Join(root, core.ManifestFilename))
@@ -33,50 +33,90 @@ manifest.Workspace.PackageManagers = []string{"go", "cargo"}
 return core.SaveManifest(filepath.Join(root, core.ManifestFilename), manifest)
 ```
 
-Package managers are selected explicitly. The ordered list is also the provenance recorded for release resolution; publication targets are derived from eligible app and library projects (excluding `e2e/*`), not inferred from template declarations or native files:
+Optional repository release flags belong under `workspace.release`:
 
 ```yaml
 workspace:
-  package_managers:
-    - go
-    - cargo
-```
-
-The list is ordered. Conflicts between managers in the same ecosystem are checked when registered backends are resolved for a release.
-
-Optional repository release behavior belongs under `workspace.release`:
-
-```yaml
-workspace:
+  package_managers: [go, cargo]
   release:
     floating_major_tags: true
     keep_v0: true
 ```
 
-`floating_major_tags` advances the matching `vMAJOR` tag (such as `v0` or `v1`) after each stable GitHub release succeeds. `keep_v0` keeps breaking conventional commits on `v0.x.y` repositories within `v0` and blocks `pm version bump major` until disabled. Both default to `false`.
+## Design
 
-### API
+### Components and Responsibilities
 
-| API | Use |
-| --- | --- |
-| `DefaultProviders()` | Return the convention-first workspace provider defaults (`github`, `mise`, `mise`, `svu`). |
-| `NewManifest(name)` | Create a minimal in-memory `0.3` manifest without redundant default boilerplate. |
-| `LoadManifest(path)` | Decode, apply defaults and `0.3` project auto-discovery, and validate one `premise.yaml`. |
-| `SaveManifest(path, manifest)` | Validate and atomically replace a manifest. |
-| `Config.Validate()` | Validate a manifest without filesystem writes. |
-| `Config.DeclaredTemplates()` | Return template-registry declarations. |
-| `Config.FindTemplate(name)` | Resolve one declared template by name. |
-| `Config.AddProject(project)` | Add a generated-project record while enforcing unique names and paths. |
-| `FindManifest(start)` | Walk upward from a path to locate the owning manifest. |
-| `InitializeWorkspace(root, template)` | Create a new monorepo manifest and root Mise configuration. |
-| `InitializeTemplateRegistry(root)` | Create a new template-registry manifest and templates directory. |
+```mermaid
+flowchart LR
+    subgraph Clients["Module clients"]
+        CLI["pm init · config · ci · generate · release"]
+        Siblings["project · registry · generate · ci · release · infra"]
+    end
 
-## Implementation Details
+    subgraph Module["Configuration (libs/core/config.go)"]
+        Manifest["Manifest loader, schema 0.3 discovery & validator"]
+        Global["Global config store (~/.config/premise/config.yaml)"]
+    end
 
-`LoadManifest` uses YAML known-field checking, rejects multiple YAML documents, normalizes nil project and template slices, applies default `kind` and `providers` values, merges auto-discovered `apps/*`, `libs/*`, and `e2e/*` projects for `0.3` workspaces (or when `workspace.projects` is empty), and then calls `Config.Validate`. Unknown keys therefore fail instead of being silently ignored.
+    subgraph Deps["Callees and core deps"]
+        YAML["gopkg.in/yaml.v3 (KnownFields)"]
+        FS["OS filesystem (atomic temp-file rename)"]
+    end
 
-`Config.Validate` accepts schema versions `"0.2"` and `"0.3"`, and checks workspace kind, package-manager IDs, duplicate package-manager declarations, template names and paths, workspace-file patterns, questionnaire contracts, substitutions, backend URLs or named backends, and project uniqueness. Validation is structural; backend registration and ecosystem conflicts are release-time concerns because configuration does not import implementations.
+    CLI --> Manifest
+    CLI --> Global
+    Siblings --> Manifest
+    Siblings --> Global
+    Manifest --> YAML
+    Manifest --> FS
+    Global --> YAML
+    Global --> FS
+```
 
-`SaveManifest` writes to a temporary file in the destination directory, syncs and closes it, then uses a same-directory rename. A failed write does not partially replace the existing manifest.
+- CLI commands and nearly every core module call `Configuration` to load, validate, and persist `premise.yaml` and `~/.config/premise/config.yaml`.
+- `Manifest` decodes strict YAML (`KnownFields`), applies schema `0.3` defaults and project auto-discovery, and validates structural invariants.
+- `Global` manages user-level backend provider defaults (`pm config set` / `show`) and resolves convention state bucket URLs (`gs://<project>-premise-<slug>`).
 
-The configuration module does not inspect native package files, execute tasks, calculate versions, or publish releases. Those responsibilities belong to package-manager, task, version, and release modules. It also does not create tags or credentials; release preflight and publication own those boundaries.
+### Interfaces and Contracts
+
+```go
+const ManifestFilename = "premise.yaml"
+
+type Config struct {
+    Workspace        Workspace         `yaml:"workspace"`
+    TemplateRegistry *TemplateRegistry `yaml:"template_registry,omitempty"`
+}
+
+func NewManifest(name string) Config
+func LoadManifest(path string) (Config, error)
+func SaveManifest(path string, manifest Config) error
+func FindManifest(start string) (manifestPath string, repoRoot string, err error)
+func DefaultProviders() Providers
+
+func (c Config) Validate() error
+func (c *Config) AddProject(project Project) error
+func (c Config) DeclaredTemplates() []Template
+func (c Config) FindTemplate(name string) (Template, error)
+
+func LoadGlobalConfig() (GlobalConfig, error)
+func SaveGlobalConfig(path string, cfg GlobalConfig) error
+func SetGlobalConfigValue(path, key, value string) error
+func ResolveWorkspaceBackendURL(manifest Config, global GlobalConfig) (string, bool, error)
+```
+
+## Implementation
+
+`LoadManifest` enables YAML `KnownFields`, rejects multiple YAML documents, normalizes nil slices, applies schema `0.3` defaults and `apps/*`, `libs/*`, and `e2e/*` discovery, and runs `Config.Validate`. Unknown keys fail instead of being ignored.
+
+`Config.Validate` accepts schema versions `"0.2"` and `"0.3"` and enforces structural rules only (workspace kind, duplicate package managers, template paths, questionnaire fields, backend URLs, and project uniqueness). Backend registration and ecosystem conflicts stay in the release and generation layers so `Configuration` never imports backend implementations.
+
+`SaveManifest` writes to a temporary file in the destination directory, syncs and closes it, and performs a same-directory rename so failed writes never corrupt an existing manifest.
+
+## References
+
+- [Manifest & Config API](../api/manifest.md)
+- [Core Workspace API: Configuration](../api/workspace.md#configuration-and-manifests)
+- [Architecture overview](index.md)
+- [Project module](project.md)
+- [Key Concepts](../key-concepts.md)

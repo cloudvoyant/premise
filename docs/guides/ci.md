@@ -9,11 +9,34 @@ order: 7
 
 ```sh
 pm ci flow on-commit --release none
-pm ci plan --flow on-commit --json
 pm projects ls --flow on-commit --json
 ```
 
-The flow runs project checks including `build`, `test`, `format:check`, `lint`, and `cyclo`. When a project does not define its own `format`, `lint`, or `cyclo` task in `mise.toml`, supported `go`, `bun`, and `cargo` backends supply built-in defaults and tools while project tasks always win. When `.gitmodules` is present at the repository root, `pm ci plan` emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively across all jobs with zero `premise.yaml` fields. See [CI lifecycle hooks and linting](ci-hooks-and-linting.md) for the exact task order and root hook behavior, and [CI](../architecture/ci.md) for module internals.
+Example plan output for a multi-platform Cargo workspace (`mode: "matrix"`):
+
+```console
+$ pm ci plan --flow on-commit --json
+{
+  "mode": "matrix",
+  "has_infra": false,
+  "has_env_infra": false,
+  "has_shared_infra": false,
+  "has_github_release": true,
+  "has_publishable_packages": true,
+  "has_submodules": false,
+  "submodules": "false",
+  "has_native": true,
+  "matrix": [
+    { "project": "public-lib", "platform": "linux", "runner": "ubuntu-22.04", "checks": true, "native": false, "artifact": "public-lib-linux" },
+    { "project": "cli", "platform": "linux", "runner": "ubuntu-22.04", "checks": true, "native": true, "artifact": "cli-linux" },
+    { "project": "cli", "platform": "macos", "runner": "macos-14", "checks": false, "native": true, "artifact": "cli-macos" },
+    { "project": "cli", "platform": "windows", "runner": "windows-2022", "checks": false, "native": true, "artifact": "cli-windows" }
+  ],
+  "migrations": []
+}
+```
+
+The flow runs project checks (`build`, `test`, `format:check`, `lint`, and `cyclo`). When a project omits `format`, `lint`, or `cyclo` from `mise.toml`, supported `go`, `bun`, and `cargo` backends supply defaults and tools. Project tasks always win. When `.gitmodules` exists at the repository root, `pm ci plan` emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively with no `premise.yaml` fields. See [CI lifecycle hooks and linting](ci-hooks-and-linting.md) for task order and root hook behavior, and [CI](../architecture/ci.md) for module internals.
 
 ## Branches, merges, and manual deployment
 
@@ -28,7 +51,7 @@ flowchart TD
     Manual[Manual on-deploy] --> Promote[Promote retained artifacts to dev, stage, prod, or apply shared]
 ```
 
-`on-commit.yml` creates or updates previews on feature pushes when `has_env_infra` is `true`. Pull requests run checks without publishing. `on-merge.yml` applies `infra/shared` first and then `dev` inside `deploy-dev` on `main` after checks and publication, and destroys previews after merge or branch deletion when `has_env_infra` is `true`. Shared-only platform repositories with no `apps/` or `libs/` emit `mode=none` and apply `infra/shared` cleanly while skipping preview and `dev` steps. `on-deploy.yml` is manual-only and supports `shared`, `dev`, `stage`, `prod`, and `preview`. Libraries publish artifacts without creating GitHub deployment environments. Workspaces without infrastructure omit the manual deployment workflow; `pm infra setup` adds it later.
+`on-commit.yml` creates or updates previews on feature pushes when `has_env_infra` is `true`. Pull requests run checks without publishing. `on-merge.yml` applies `infra/shared` first and then `dev` inside `deploy-dev` on `main` after checks and publication, and destroys previews after merge or branch deletion when `has_env_infra` is `true`. Shared-only platform repositories with no `apps/` or `libs/` emit `mode=none` and apply `infra/shared` while skipping preview and `dev` steps. `on-deploy.yml` is manual-only and supports `shared`, `dev`, `stage`, `prod`, and `preview`. Libraries publish artifacts without creating GitHub deployment environments. Workspaces without infrastructure omit the manual deployment workflow. Running `pm infra setup` adds it later.
 
 For a local environment flow, select an existing release:
 
@@ -47,11 +70,15 @@ Deployment credentials use OAuth, workload identity, or protected CI secrets. Ru
 
 Check the next version or build files without publication:
 
-```sh
-pm version current
-pm version next
-pm release --dry-run
-pm release --build
+```console
+$ pm version current
+v0.1.0
+
+$ pm version next
+v0.2.0
+
+$ pm release --dry-run
+$ pm release --build
 ```
 
 Publish from a clean checkout after checks pass:

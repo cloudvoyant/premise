@@ -5,56 +5,92 @@ order: 4
 
 # Registry Module
 
-## Purpose
+## Overview
 
-The registry module discovers template registries, parses template selectors, resolves local or remote template sources, and exposes declared templates with source identity.
+The registry module discovers template registries, parses `<source>:<template>` selectors, caches remote Git registries, and resolves declared templates with source identity. It identifies and fetches template sources only. Materialization belongs to [Generate](generate.md) and contract execution belongs to [Template](template.md).
 
-## Design
+## Usage
 
-### API
-
-| API | Use |
-| --- | --- |
-| `ParseTemplateSelector(selector)` | Parse `<source>:<template>` into a source and template name. |
-| `ClassifyGenerateSelector(argument)` | Distinguish interactive, official-name, and explicit-source generation requests. |
-| `LoadRegistry(sourceRoot)` | Load template declarations from one repository root. |
-| `DefaultRegistry(ctx)` | Merge official registries into a deterministic source-aware list. |
-| `ResolveOfficialTemplateName(ctx, name)` | Resolve a bare name when exactly one official registry declares it. |
-| `Registry.Names()` | List template names in stable order. |
-| `RegistryEntry.Selector()` | Return the fully qualified source/template selector. |
-| `ResolveTemplateSource(ctx, workspaceRoot, selector)` | Resolve and load the selected registry source. |
-| `DetectProjectKind(root)` | Read the configured lifecycle kind for CI routing. |
-| `InitializeTemplate(root, kind)` | Create and declare a new local template. |
-| `TestTemplateContracts(ctx, root, manifest, ...)` | Validate every declared local template contract. |
-
-### Usage
+Parse and resolve a remote or local selector in Go:
 
 ```go
 selector := "cloudvoyant/premise-bun:premise-hono-api"
-selection, err := core.ParseTemplateSelector(selector)
+sourceRoot, selection, err := core.ResolveTemplateSource(ctx, workspaceRoot, selector)
 if err != nil {
     return err
 }
-sourceRoot, selection, err := core.ResolveTemplateSource(ctx, workspaceRoot, selector)
 ```
 
-A registry manifest declares templates independently of generated projects:
+Declare templates in a registry repository `premise.yaml`:
 
 ```yaml
 template_registry:
-  workspace_files: []
+  workspace_files: [".gitignore", "mise.toml"]
   templates:
     - name: premise-app
       kind: app
       path: templates/premise-app
 ```
 
-## Implementation Details
+## Design
 
-Remote registries are cloned with go-git into a cache below the user cache directory. Cache keys derive from normalized repository identity, and later resolutions refresh the cached repository. GitHub shorthand, HTTPS, SSH, and local sources are normalized before resolution.
+### Components and Responsibilities
 
-Registry loading reads only manifest declarations. Physical files under `templates/` are not discoverable unless declared. Duplicate names across official sources receive disambiguated labels; a bare name fails when it is ambiguous.
+```mermaid
+flowchart LR
+    subgraph Clients["Module clients"]
+        CLI["pm generate · pm template ls · detect"]
+        Core["questionnaire · generate"]
+    end
 
-`DetectProjectKind` reads `workspace.kind`; it does not infer lifecycle behavior from directory or package files. A repository may contain both generated projects and template declarations, while its configured kind selects the fallback CI lifecycle.
+    subgraph Module["Registry (libs/core/registry.go)"]
+        Selector["Selector parser & official catalog merger"]
+        Cache["Remote registry clone & refresh cache"]
+    end
 
-The registry module identifies and retrieves templates. Generation owns materialization, and the task/template contract boundary owns execution-based validation.
+    subgraph Deps["Callees and core deps"]
+        Config["Configuration (LoadManifest)"]
+        GoGit["go-git (HTTPS / SSH clone & fetch)"]
+    end
+
+    CLI --> Selector
+    Core --> Selector
+    Selector --> Cache
+    Selector --> Config
+    Cache --> GoGit
+```
+
+- `pm generate`, `pm template`, `questionnaire`, and `generate` call `Registry` to classify selectors, list available templates, and locate source directories.
+- `Selector` normalizes GitHub shorthand (`owner/repo`), HTTPS, SSH, and local paths, merges `OfficialSources`, and disambiguates duplicate names across registries.
+- `Cache` clones remote repositories with `go-git` into the user cache directory and refreshes cached checkouts on subsequent runs.
+
+### Interfaces and Contracts
+
+```go
+var OfficialSources = []string{...}
+
+func ParseTemplateSelector(selector string) (TemplateSelector, error)
+func ClassifyGenerateSelector(argument string) (ClassifiedGenerateSelector, error)
+func LoadRegistry(sourceRoot string) (Registry, error)
+func DefaultRegistry(ctx context.Context, progress io.Writer) ([]RegistryEntry, error)
+func ResolveOfficialTemplateName(ctx context.Context, name string, progress io.Writer) (string, error)
+func ResolveTemplateSource(ctx context.Context, workspaceRoot, selector string) (string, TemplateSelector, error)
+func DetectProjectKind(root string) (ProjectKind, error)
+```
+
+## Implementation
+
+Registry loading reads only declarations in `template_registry.templates`. Physical directories under `templates/` are never discovered unless explicitly declared.
+
+Duplicate template names across official registries receive disambiguated labels, and a bare `:<name>` selector fails when more than one official registry declares it.
+
+`DetectProjectKind` reads `workspace.kind` from `premise.yaml` without inspecting directory layouts or package files, allowing a repository to serve both generated projects and a `template_registry` cleanly.
+
+## References
+
+- [CLI Reference: `pm template`](../api/cli.md#pm-template)
+- [Core Workspace API: Registries](../api/workspace.md#registries-templates-and-questionnaires)
+- [Architecture overview](index.md)
+- [Template module](template.md)
+- [Generate module](generate.md)
+- [Creating and Working with Projects](../guides/projects.md)

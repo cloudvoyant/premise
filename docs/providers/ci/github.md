@@ -5,15 +5,15 @@ order: 1
 
 # GitHub
 
-GitHub Actions is Premise's currently supported CI provider.
+GitHub Actions is the currently supported CI provider for Premise.
 
 ## Workflows
 
 `pm init` scaffolds three repository workflows powered by `cloudvoyant/premise@v0`:
 
-- **`.github/workflows/on-commit.yml`** — Runs workspace checks, task fan-out, optional `[publish-rc]` release candidates, and feature-branch preview deploys.
-- **`.github/workflows/on-merge.yml`** — Runs checks, publishes stable `vX.Y.Z` GitHub Releases and packages, advances optional floating `vMAJOR` tags, cleans up merged branch previews, and deploys `dev`.
-- **`.github/workflows/on-deploy.yml`** — Manual `workflow_dispatch` promotion to `stage` or `prod`.
+- `.github/workflows/on-commit.yml`: Runs workspace checks, task fan-out, optional `[publish-rc]` release candidates, and feature-branch preview deploys.
+- `.github/workflows/on-merge.yml`: Runs checks, publishes stable `vX.Y.Z` GitHub Releases and packages, advances optional floating `vMAJOR` tags, cleans up merged branch previews, and deploys `dev`.
+- `.github/workflows/on-deploy.yml`: Runs manual `workflow_dispatch` promotion to `stage` or `prod`.
 
 ## Authentication and secrets
 

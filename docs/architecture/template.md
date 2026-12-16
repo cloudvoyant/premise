@@ -5,23 +5,13 @@ order: 6
 
 # Template Module
 
-## Purpose
+## Overview
 
-The template module owns template directory safety, template initialization, file rendering, and execution of template task contracts. It operates on templates already identified by the registry or generate modules.
+The template module owns template directory path safety, template skeleton initialization, default Mise contract rendering, and execution of template task contracts (`pm template test`). It operates on templates already resolved by [Registry](registry.md) or [Generate](generate.md) and does not persist generated client projects.
 
-## Design
+## Usage
 
-### API
-
-| API | Use |
-| --- | --- |
-| `TemplateDirectory(sourceRoot, templatePath)` | Resolve and validate a template path beneath its source root. |
-| `RenderTemplateMise(kind)` | Render the default Mise contract for an app or library template. |
-| `InitializeTemplate(root, kind)` | Create a live template skeleton in a registry workspace. |
-| `TestTemplateContracts(ctx, root, manifest, stdout, stderr)` | Run every declared template’s task contracts. |
-| `ResolveTemplateSource(ctx, workspaceRoot, selector)` | Resolve a selector to a local or checked-out source root. |
-
-### Usage
+Initialize a new live template inside a template registry workspace:
 
 ```go
 path, err := core.InitializeTemplate(registryRoot, "app")
@@ -31,16 +21,68 @@ if err != nil {
 fmt.Fprintf(output, "initialized %s\n", path)
 ```
 
-To validate all templates declared by a registry:
+Run required Mise task contracts for every declared template in a registry:
 
 ```go
 err := core.TestTemplateContracts(ctx, root, manifest, stdout, stderr)
 ```
 
-## Implementation Details
+## Design
 
-Template paths are cleaned, resolved, and checked against the source root before use. Initialization creates a temporary candidate, writes the template declaration and default Mise contract, and renames the completed candidate into place so callers do not observe partial output.
+### Components and Responsibilities
 
-Contract testing maps template kinds to their required task ceilings and executes those tasks through the Mise subprocess boundary. Generate uses the same internal contract runner against a disposable complete-workspace candidate before publication.
+```mermaid
+flowchart LR
+    subgraph Clients["Module clients"]
+        CLI["pm template init · pm template test"]
+        Gen["Generate module (candidate contract checks)"]
+    end
 
-The template module does not choose a registry entry or persist a generated project. Selection belongs to [Registry](registry.md), while generation planning and publication belong to [Generate](generate.md).
+    subgraph Module["Template (libs/core/template.go)"]
+        Init["TemplateDirectory, RenderTemplateMise & InitializeTemplate"]
+        Verify["TestTemplateContracts"]
+    end
+
+    subgraph Deps["Callees and core deps"]
+        Config["Configuration (SaveManifest)"]
+        Task["Task module (ContractTasks · miseRunner)"]
+    end
+
+    CLI --> Init
+    CLI --> Verify
+    Gen --> Init
+    Gen --> Verify
+    Init --> Config
+    Verify --> Task
+```
+
+- `pm template init` and `pm template test` call `Template` directly to author and verify registry templates.
+- `Generate` reuses `TemplateDirectory` and the internal contract runner against disposable workspace candidates before publication.
+- `Task` supplies required contract task lists (`ContractTasks`) and sanitized Mise execution.
+
+### Interfaces and Contracts
+
+```go
+func TemplateDirectory(sourceRoot, templatePath string) (string, error)
+func RenderTemplateMise(kind string) (string, error)
+func InitializeTemplate(root, kind string) (string, error)
+func TestTemplateContracts(ctx context.Context, root string, manifest Config, stdout, stderr io.Writer) error
+func ValidateTemplateName(name string) error
+```
+
+## Implementation
+
+`TemplateDirectory` cleans, resolves, and checks every declared template path against its source root to block path traversal outside the registry.
+
+`InitializeTemplate` stages files in a temporary directory, writes the default `mise.toml` contract and manifest declaration, and renames the directory into place so callers never observe a half-initialized template.
+
+`TestTemplateContracts` maps each template kind (`app`, `lib`, `e2e`) to its required task ceiling and runs those tasks through the shared Mise subprocess boundary.
+
+## References
+
+- [CLI Reference: `pm template`](../api/cli.md#pm-template)
+- [Core Workspace API: Templates](../api/workspace.md#registries-templates-and-questionnaires)
+- [Architecture overview](index.md)
+- [Registry module](registry.md)
+- [Generate module](generate.md)
+- [Creating and Working with Projects](../guides/projects.md)

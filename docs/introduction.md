@@ -3,50 +3,59 @@ title: Introduction
 order: 1
 ---
 
-# What is Premise?
+What if CI just took care of itself? This is the question that premise is meant to answer.
 
-Premise is CI/CD tooling that unifies local development and CI. Instead of maintaining one set of scripts for local machines and a second set of brittle YAML pipelines for CI, you define standard [mise](https://mise.jdx.dev/) tasks once and let Premise derive and run your CI/CD lifecycle automatically.
+Premise is CI/CD tooling that unifies local development and CI. You define your [mise](https://mise.jdx.dev/) tasks once, and Premise derives and runs the CI/CD life-cycle from them.
 
-Premise currently supports **GitHub** (GitHub Actions), with **GitLab** planned.
+## Features
 
-## Current feature set
+Premise is a little tool that does a lot:
 
-- **Auto-scaffold CI from local tasks** — Generate standard CI workflows directly from your workspace and project tasks with zero dual maintenance.
-- **Override CI with mise tasks and hooks** — Customize any lifecycle stage (`install`, `build`, `test`, `format:check`, `lint`, `cyclo`, `migrate`, `deploy`, `rollback`, `publish`) using standard mise tasks instead of editing CI YAML, with built-in static-analysis defaults for Go, Bun, and Cargo when omitted.
-- **Managed CI and local environments with mise** — Pin language runtimes, CLIs, and environment variables once in `mise.toml` so local runs and CI execute in matching environments.
-- **Polyglot, package-manager-first monorepos** — Convention-first schema `0.3` auto-discovers `apps/*`, `libs/*`, and `e2e/*` projects with a `mise.toml` while letting each ecosystem keep its native package manager.
-- **Templating across languages and custom registries** — Scaffold projects from official multi-language templates or your own custom template repositories with safe workspace-root merging.
-- **Conventional Commits versioning, changelogs, and tagging** — Compute semantic versions, release candidates (`[publish-rc]`), changelogs, and tags (including optional floating `vMAJOR` tags) automatically for polyglot monorepos.
-- **Built-in publishing and releases** — Publish GitHub Releases, cross-compiled binaries, and language packages (Go, Bun/npm, Cargo/crates.io) with preflight checks.
-- **Built-in E2E conventions (`pm e2e`)** — Scaffold suites from `premise-e2e`, run `pm e2e <project> [env]` (falling back from a project's `e2e` task to `e2e/<project>`), and wire post-health E2E checks on deploy flows.
-- **Built-in Pulumi infrastructure orchestration** — Manage shared, persistent (`dev`, `stage`, `prod`), and ephemeral `preview-<slug>` Pulumi stacks with dynamic `pm infra auth --ci` OIDC auth, global convention backends (`pm config`), backward-compatible migrations, and native platform rollbacks (Terraform support is planned for the future).
-- **Conventions for `fnox`-based secret management** — Pull private local env files or stdout exports (`pm secrets pull`), push CI secrets and variables (`pm secrets push`) with masking and redaction, and bind deployed secrets through client infrastructure code.
+- Auto-scaffold CI from local `mise` tasks
+- Sensible defaults for most languages, easily override-able with task hooks
+- Manage development and CI environment with `mise` tools
+- Lightweight polyglot mono-repo management
+- Scaffold new projects with premise templates or bring your own template registries
+- Built-in semantic versioning, packaging and release support
+- Native Pulumi IaC support with enforced conventions for standard environments
+- Uniform and secure secret sharing locally and in CI with `fnox`
 
-## How the lifecycle fits together
+## But how does it work?
 
-```mermaid
-flowchart LR
-    Scaffold["1. Scaffold<br/>pm init / pm generate"] --> Develop["2. Local Dev<br/>mise · pm run · fnox"]
-    Develop --> OnCommit["3. On Commit<br/>auto-planned checks · RC · preview deploy"]
-    OnCommit --> OnMerge["4. On Merge<br/>cc version · changelog · publish · dev deploy"]
-    OnMerge --> OnDeploy["5. On Deploy<br/>manual promote to stage / prod"]
+Premise expects a convention for its mono-repos. All premise projects look like this:
+
+```text
+my-premise-project/
+|-- apps/               # One dir per executable/deployable app
+|-- libs/               # One dir per library/package
+|-- e2e/                # One dir per suite
+|-- infra/              # Pulumi infra
+|-- premise.yaml        # A wee config
+|-- mise.toml           # Your tools and additional repo tasks
 ```
+
+Premise provides default tasks for its supported languages/package managers for building, linting, formatting, testing, publishing, etc. But you can overrides these inside ever app/lib's `mise.toml` file. As much as possible, premise tries to infer the right settings from your language's package manager's config.
+
+Premise auto-scaffolds CI files when you create a new project, which will automatically run tasks in the right order and matrix jobs as needed as well. If you have Pulumi base infra, premise will scaffold and manage it too. All you need to do is follow a few simple conventions:
+
+1. Use standard task names for your `mise` tasks should you choose to override them
+2. Follow the expected directory organization for your Pulumi programs and modules
+3. Configure CI variables as needed
+
+Premise will handle the rest.
 
 ## Provider and capability coverage
 
-See [Providers](./providers/index.md#capability-coverage-matrix) for the full capability coverage matrix across CI, package managers, secrets, and infrastructure providers, including current gaps and mise-hook workarounds.
+Presently premise supports:
 
-## Long-term vision
+- Languages: `golang`, `rust`, `typescript`, `python`
+- Package managers: `cargo`, `bun`, `uv`
 
-Beyond unifying local dev and hosted CI providers, Premise is moving toward a complete open platform for running software delivery:
-
-- **OSS self-hostable CI system** — Run the same Premise lifecycle on your own open-source, self-hosted CI control plane.
-- **Hosted Pulumi and Terraform support** — First-class hosted execution and state workflows for both Pulumi and Terraform.
-- **Managed runners with mise-based environments** — Ephemeral, managed runners that provision the exact `mise.toml` environment used in local development and CI.
+See [Providers](./providers/index.md#capability-coverage-matrix) for the capability coverage matrix across CI, package managers, secrets, and infrastructure providers.
 
 ## Next steps
 
-- [Getting Started](./getting-started.md) — Install `pm` and scaffold your first Premise workspace.
-- [Key Concepts](./key-concepts.md) — Understand `premise.yaml`, template registries, task contracts, secrets, infrastructure, and releases.
-- [User Guides](./guides/index.md) — Step-by-step guides for projects, monorepos, Go, infrastructure, secrets, migrations, and CI.
-- [Roadmap](./roadmap.md) — See near-term milestones and the long-term platform vision.
+- [Getting Started](./getting-started.md): Install `pm` and scaffold a workspace.
+- [Key Concepts](./key-concepts.md): Learn about `premise.yaml`, template registries, task contracts, infrastructure, and releases.
+- [User Guides](./guides/index.md): Follow guides for projects, mono-repo management, IaC, secret management, migration support, and CI.
+- [Roadmap](./roadmap.md): Read near-term milestones and the long-term platform vision.

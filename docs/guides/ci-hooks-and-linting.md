@@ -5,19 +5,19 @@ order: 8
 
 # CI Lifecycle Hooks & Linting
 
-Premise delegates quality checks to each project's `mise.toml` task contract so local development and CI run the exact same commands. Project-defined tasks always win; when a project omits `format`, `format:check`, `lint`, `lint:fix`, or `cyclo`, supported `go`, `bun`, and `cargo` backends supply zero-config defaults and pinned tools automatically.
+Premise delegates quality checks to each project `mise.toml` task contract so local development and CI run identical commands. Project tasks always win. When a project omits `format`, `format:check`, `lint`, `lint:fix`, or `cyclo`, supported `go`, `bun`, and `cargo` backends supply zero-config defaults and pinned tools.
 
 ## Built-in static analysis defaults and project overrides
 
-Each project under `apps/<name>` or `libs/<name>` can define its own `mise.toml` tasks using any tools it prefers. When a static-analysis task is not defined in `mise.toml`, Premise falls back to the language backend's default tools, temporary fallback config (when no committed config exists), and commands:
+Each project under `apps/<name>` or `libs/<name>` can define its own `mise.toml` tasks with any tools it prefers. If a static-analysis task is absent from `mise.toml`, Premise falls back to the language backend default tools, temporary fallback configuration (when no committed configuration exists), and commands:
 
 | Backend | Default `format:check` | Default `lint` | Default `cyclo` |
 | --- | --- | --- | --- |
-| **Go** (`go`) | `golangci-lint fmt --diff` | `golangci-lint run ./...` | `gocyclo -over "${PM_CYCLO_OVER:-15}" -ignore '_test\.go$' .` |
-| **Bun / TS** (`bun`) | `oxfmt --check .` | `oxlint .` (+ `bun x tsc --noEmit` when `tsconfig.json` exists) | `oxlint --deny complexity .` |
-| **Cargo / Rust** (`cargo`) | `cargo fmt -p <pkg> -- --check` | `cargo clippy -p <pkg> --all-targets -- -D warnings` | `cargo clippy -p <pkg> --all-targets -- -D clippy::cognitive_complexity` |
+| Go (`go`) | `golangci-lint fmt --diff` | `golangci-lint run ./...` | `gocyclo -over "${PM_CYCLO_OVER:-15}" -ignore '_test\.go$' .` |
+| Bun / TS (`bun`) | `oxfmt --check .` | `oxlint .` (+ `bun x tsc --noEmit` when `tsconfig.json` exists) | `oxlint --deny complexity .` |
+| Cargo / Rust (`cargo`) | `cargo fmt -p <pkg> -- --check` | `cargo clippy -p <pkg> --all-targets -- -D warnings` | `cargo clippy -p <pkg> --all-targets -- -D clippy::cognitive_complexity` |
 
-To override any default (or support another language), define the task explicitly in the project's `mise.toml`:
+To override a default or support another language, define the task in the project `mise.toml`:
 
 ```toml
 # apps/api/mise.toml
@@ -37,11 +37,11 @@ run = "go vet ./..."
 run = "gocyclo -over 20 -ignore '_test\\.go$' ."
 ```
 
-For `e2e/*` suites (`kind: e2e`), only `test` is required—`build`, `format:check`, `lint`, and `cyclo` run only if defined in the suite's `mise.toml`.
+For `e2e/*` suites (`kind: e2e`), only `test` is required. `build`, `format:check`, `lint`, and `cyclo` run only if defined in the suite `mise.toml`.
 
 ## Full CI task lifecycle
 
-When a CI flow runs (`on-commit`, `on-merge`, or `on-deploy`), Premise executes the optional root flow hook first, then runs the ordered task contract for every selected project:
+When a CI flow runs (`on-commit`, `on-merge`, or `on-deploy`), Premise runs the optional root flow hook first. It then runs the ordered task contract for every selected project:
 
 ```mermaid
 flowchart TD
@@ -68,11 +68,11 @@ flowchart TD
     ReleaseBuild --> Done
 ```
 
-Any non-zero exit stops the project flow immediately and fails the job before release or deployment steps run. When `.gitmodules` is present at the repository root, `pm ci plan` automatically emits `has_submodules=true` and `submodules=recursive` so generated workflows check out submodules recursively across all jobs with zero `premise.yaml` configuration.
+Any non-zero exit stops the project flow and fails the job before release or deployment steps run. When `.gitmodules` exists at the repository root, `pm ci plan` emits `has_submodules=true` and `submodules=recursive` so workflows check out submodules recursively with no `premise.yaml` configuration.
 
 ## Root flow hooks and monorepo fan-out
 
-To run workspace-wide checks (such as root Markdown formatting, `actionlint`, or repo-level codegen drift checks) before per-project checks, define a task matching the flow name in the **root** `mise.toml`:
+To run workspace-wide checks (such as root Markdown formatting, `actionlint`, or codegen drift checks) before per-project checks, define a task matching the flow name in the root `mise.toml`:
 
 ```toml
 # mise.toml (workspace root)
@@ -84,7 +84,7 @@ run = [
 ]
 ```
 
-A root flow hook runs **in addition to**—not instead of—per-project tasks. How it coordinates with monorepo fan-out depends on the execution mode computed by `pm ci plan`:
+A root flow hook runs in addition to per-project tasks, not instead of them. Its coordination with monorepo fan-out depends on the execution mode from `pm ci plan`:
 
 ```mermaid
 flowchart TD
@@ -100,9 +100,9 @@ flowchart TD
     PlanRoot --> M3["Matrix row: lib-b × linux<br/>(--skip-root)"]
 ```
 
-- **Single-platform workspaces (`mode: single`):** One job executes the root hook once, then runs each eligible project's full contract in manifest order.
-- **Multi-platform workspaces (`mode: matrix`):** The `plan` job executes the root hook once with `--root-only` before fan-out begins. Each `project × platform` matrix job runs with `--skip-root` so the root hook is never duplicated across runners.
-- **Local monorepo fan-out (`//...:<task>`):** During local development, use Mise's monorepo selector to fan out a single task across all projects without running the full CI flow, or run a single project task with `pm run`:
+- Single-platform workspaces (`mode: single`): One job runs the root hook once, then runs each eligible project contract in manifest order.
+- Multi-platform workspaces (`mode: matrix`): The `plan` job runs the root hook once with `--root-only` before fan-out begins. Each `project × platform` matrix job runs with `--skip-root` so the root hook does not repeat across runners.
+- Local monorepo fan-out (`//...:<task>`): During local development, use the Mise monorepo selector to fan out one task across all projects, or run one project task with `pm run`:
 
 ```sh
 # Fan out one task across all projects via Mise
@@ -119,6 +119,6 @@ pm ci flow on-commit --release none
 
 ## Related guides
 
-- [Using automated CI](ci.md) — Branch, merge, release, preview, and manual deployment workflows.
-- [Managing Premise monorepos](monorepos.md) — Workspace layout, schema `0.3` auto-discovery, and `pm e2e`.
-- [CI module architecture](../architecture/ci.md) — Implementation details for `libs/core/ci.go`.
+- [Using automated CI](ci.md): Branch, merge, release, preview, and manual deployment workflows.
+- [Managing Premise monorepos](monorepos.md): Workspace layout, schema `0.3` auto-discovery, and `pm e2e`.
+- [CI module architecture](../architecture/ci.md): Implementation details for `libs/core/ci.go`.

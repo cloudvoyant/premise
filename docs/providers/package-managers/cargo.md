@@ -5,7 +5,7 @@ order: 3
 
 # Cargo
 
-The `cargo` backend implements Rust workspace validation, `crates.io` / custom Cargo registry publication, and GoReleaser Rust binary builds.
+The `cargo` backend implements Rust workspace validation, `crates.io` and custom Cargo registry publication, and GoReleaser Rust binary builds.
 
 ## Configuration
 
@@ -20,6 +20,6 @@ Each Rust project under `apps/<name>` or `libs/<name>` owns a direct `Cargo.toml
 
 ## Publishing and releases
 
-- **Registries:** Crates with `publish = true` publish to `crates.io` using `CRATES_TOKEN`; crates listing `publish = ["my-registry"]` publish to that custom registry using its corresponding registry token.
-- **Binary releases:** CLI apps under `apps/` generate GoReleaser `builder: rust` build and archive definitions targeting `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, and `aarch64-apple-darwin` (Windows Rust targets are not built-in yet).
-- **Channels:** Supports stable (`vX.Y.Z`) and `[publish-rc]` (`vX.Y.Z-rc.N`) releases.
+- Registries: Crates with `publish = true` publish to `crates.io` using `CRATES_TOKEN`. Crates listing `publish = ["my-registry"]` publish to that custom registry using its registry token.
+- Binary releases: CLI apps under `apps/` generate GoReleaser `builder: rust` builds and archives for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, and `aarch64-apple-darwin` (Windows Rust targets are not built-in yet).
+- Channels: Supports stable (`vX.Y.Z`) and `[publish-rc]` (`vX.Y.Z-rc.N`) releases.

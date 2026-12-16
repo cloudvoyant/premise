@@ -5,38 +5,21 @@ order: 12
 
 # Release Module
 
-## Purpose
+## Overview
 
-The release module plans repository releases, creates and reuses stable tags, combines selected package-manager artifacts, publishes GitHub releases, and invokes language-package publication in a defined order.
+The release module plans repository releases, preflights package backends, creates or reuses SemVer tags (plus optional floating `vMAJOR` tags), merges GoReleaser artifact definitions, publishes GitHub Releases, and invokes language-package publication in a fixed order.
 
-## Design
+## Usage
 
-### Release flows
+Run local dry-runs, snapshot builds, or full releases:
 
-The workflow separates validation, downloadable files, and package publication:
-
-```mermaid
-flowchart TD
-    feature[Feature push] --> marker{HEAD has publish-rc marker?}
-    marker -->|Yes| rc[Plan release candidate]
-    marker -->|No| checks[Run checks only]
-    main[Push to main] --> stable[Plan stable release]
-    rc --> validate[Run all project/platform checks]
-    stable --> validate
-    validate --> collect[Collect required native files]
-    collect --> github[Create or reuse tag and GitHub release]
-    github --> packages[Publish eligible language packages]
-```
-
-Pull requests run checks without publication. A release candidate is a prerelease. It does not replace the latest stable release. The generated workflows keep publication credentials in their dedicated jobs.
-
-### Usage
-
-```bash
+```sh
 pm release             # prepare and publish the stable release
 pm release --dry-run   # report the plan without changing the repository
-pm release --build     # build release artifacts without publishing
+pm release --build     # build snapshot artifacts without publishing
 ```
+
+Run staged CI convergence commands:
 
 ```sh
 pm release preflight --channel rc --expected-version v1.2.3-rc.1
@@ -44,58 +27,109 @@ pm release publish --channel rc --expected-version v1.2.3-rc.1 --files-dir /tmp/
 pm release packages --channel rc --expected-version v1.2.3-rc.1
 ```
 
+For tandem PR validation, include `[publish-rc]` in a feature-branch commit message, wait for publication, and test that exact RC in the dependent repository. Package publication uses repository or organization CI secrets and never creates a GitHub deployment environment.
+
+## Design
+
+### Components and Responsibilities
+
+```mermaid
+flowchart LR
+    subgraph Clients["Module clients"]
+        CLI["pm release · preflight · publish · packages"]
+        Action["GitHub Actions (on-commit · on-merge)"]
+    end
+
+    subgraph Module["Release (libs/core/release.go · release_backends.go)"]
+        Planner["PlanStableRelease & preflight checks"]
+        Publisher["Tagging, floating vMAJOR & GoReleaser"]
+        PkgPub["PublishReleasePackages"]
+    end
+
+    subgraph Deps["Callees and core deps"]
+        Config["Configuration & Version"]
+        PM["PackageManagerBackend (go · bun · cargo)"]
+        Git["Git extension (gitx)"]
+        Mise["Mise + GoReleaser (temporary config)"]
+    end
+
+    CLI --> Planner
+    CLI --> Publisher
+    CLI --> PkgPub
+    Action --> CLI
+    Planner --> Config
+    Planner --> PM
+    Publisher --> Git
+    Publisher --> PM
+    Publisher --> Mise
+    PkgPub --> PM
+```
+
+- `pm release` and hosted workflows invoke `Planner`, `Publisher`, and `PkgPub` in distinct jobs so registry tokens stay isolated to the package publication step.
+- `Publisher` validates staged native files, creates or reuses the Git tag, runs GoReleaser through a pinned Mise tool environment, and updates optional floating `vMAJOR` tags.
+- `PkgPub` delegates registry uploads (`crates.io`, npm) to each enabled `PackageManagerBackend`.
+
+### Data and Control Flow
+
 ```mermaid
 sequenceDiagram
     participant CI
     participant CLI as Premise CLI
-    participant GH as GitHub release
-    participant Registry as Package registry
-    CI->>CLI: release publish (expected version, staged files)
-    CLI->>CLI: Validate the complete file set
-    CLI->>GH: Create or reuse tag and publish files
-    CI->>CLI: release packages (same version)
-    CLI->>Registry: Publish eligible packages
+    participant GH as GitHub Release
+    participant Registry as Package Registry
+
+    CI->>CLI: pm release preflight --channel stable|rc --expected-version vX.Y.Z
+    CLI-->>CI: Validated workspace deps & credentials
+    CI->>CLI: pm release publish --expected-version vX.Y.Z --files-dir /tmp/native-files
+    CLI->>CLI: Verify complete native artifact set
+    CLI->>GH: Create or reuse tag, run GoReleaser, advance optional vMAJOR
+    CI->>CLI: pm release packages --expected-version vX.Y.Z
+    CLI->>Registry: Publish eligible Go/Bun/Cargo packages
 ```
 
-For tandem PR validation, push a commit containing `[publish-rc]`. Wait for publication, then test the exact published RC in the dependent repository.
+### Interfaces and Contracts
 
-#Package publication and its credential preflight use repository or organization CI secrets. They do not select a GitHub deployment environment. A library release on merge must not create a `production` deployment. Deployment environments belong to application infrastructure jobs.
+```go
+type ReleasePlan struct {
+    Version  string
+    ReuseTag bool
+    Skip     bool
+}
 
-## API
+type ReleasePublishOptions struct {
+    Channel          string
+    ExpectedVersion  string
+    TriggeringCommit string
+    FilesDir         string
+    ExpectedGroups   []string
+}
 
-| API | Use |
-| --- | --- |
-| `PlanStableRelease(ctx, root)` | Decide whether to skip, create a tag, or reuse the stable tag at HEAD. |
-| `PrepareStableRelease(ctx, root, stdout)` | Plan and create/push a missing stable tag. |
-| `PublishGitHubRelease(ctx, root, stdout, stderr)` | Publish downloadable artifacts for a prepared tag. |
-| `PublishLanguagePackages(ctx, root, stdout, stderr)` | Publish eligible registry packages for a prepared tag. |
-| `PublishStableRelease(ctx, root, stdout, stderr)` | Prepare, publish GitHub artifacts, then publish packages. |
-| `BuildReleaseArtifacts(ctx, root, stdout, stderr)` | Build the complete artifact matrix without tags or publication. |
-| `GoReleaserConfig(root)` | Return the merged GoReleaser configuration as bytes. |
-| `ReleasePlan` | Return the selected version plus skip/reuse decisions. |
+func PlanStableRelease(ctx context.Context, root string) (ReleasePlan, error)
+func BuildReleaseArtifacts(ctx context.Context, root string, stdout, stderr io.Writer) error
+func PreflightReleasePackages(ctx context.Context, root, channel, expectedVersion string, stdout, stderr io.Writer) error
+func PublishRelease(ctx context.Context, root string, options ReleasePublishOptions, stdout, stderr io.Writer) (ReleasePlan, error)
+func PublishReleasePackages(ctx context.Context, root, channel, expectedVersion string, stdout, stderr io.Writer) (ReleasePlan, error)
+```
 
-## Implementation Details
+## Implementation
 
-Release loads `premise.yaml`, resolves explicitly selected registered backends, and rejects missing or conflicting managers before release work. It asks each selected backend for artifact fragments, merges `builds` and `archives`, and rejects unknown sections and duplicate artifact IDs.
+### GoReleaser isolation and floating tags
 
-`PlanStableRelease` reads tags and compares the current version with the next version. It reuses a stable tag at `HEAD`. When no stable tag exists, it uses `v0.0.0` as the version baseline and plans the first feature release as `v0.1.0`.
+`Release` asks each selected backend for GoReleaser fragments, merges `builds` and `archives`, rejects unknown sections or duplicate IDs, writes a temporary config file, executes pinned GoReleaser via Mise with package-registry credentials stripped, and deletes the temporary config afterward.
 
-When `workspace.release.floating_major_tags` is `true`, stable publication (`PublishRelease`, `PublishGitHubRelease`, and `PublishStableRelease`) force-pushes the matching `vMAJOR` tag on `origin` after GoReleaser succeeds. Release candidates, failed publications, and older stable releases when a higher stable tag in the same major already exists leave `vMAJOR` unchanged. If pushing `vMAJOR` fails, Premise restores the local ref and returns an error.
+When `workspace.release.floating_major_tags` is `true`, stable publication force-pushes the matching `vMAJOR` tag on `origin` after GoReleaser succeeds (skipping RCs, failed runs, and older patch releases when a higher stable tag in the same major already exists). On push failure, Premise restores the local ref.
 
-GoReleaser configuration is written to a temporary file. Release calls the Mise subprocess boundary directly to resolve a pinned GoReleaser tool environment; it does not call the public Task module entry points. Package-registry credentials are removed, while GitHub credentials are added explicitly. Temporary configuration is removed after execution.
+### CI staging and Cargo workspace siblings
 
-`BuildReleaseArtifacts` uses GoReleaser snapshot mode. It builds the configured artifacts but neither tags nor publishes them. If no backend contributes downloadable artifacts, it skips the build.
+Project `release:build` tasks copy native outputs into the flow output directory without tagging. The convergence publish job downloads every required native artifact and checks completeness before creating the tag.
 
-Backends that contribute artifacts must agree on one release workspace. Their serial requirements are combined; Cargo requests serial GoReleaser execution after preparing its toolchain.
+Cargo requires every dependency of a published crate to include a `version` requirement (`cargo publish` rejects path-only sibling entries). `pm release preflight` checks this upfront and fails with an actionable error instead of rewriting `Cargo.toml` files.
 
-Language-package credentials are excluded from general Mise and GoReleaser environments. Backends receive only the credentials needed for their publication subprocesses. Missing or invalid credentials fail before publication; correct them and rerun, reusing the existing tag. Context cancellation propagates to Git operations, Mise, registry checks, and GoReleaser.
+## References
 
-### CI staging and publication
-
-Project `release:build` tasks copy native output into the directory selected by the CI flow. They do not tag or publish. The hosted release job downloads every required native file and validates the complete set before creating or reusing a tag at the triggering commit. `pm release publish --channel rc --expected-version VERSION --files-dir DIRECTORY` publishes one combined GitHub release. `pm release packages` runs afterward with registry credentials isolated to that job.
-
-A `[publish-rc]` feature-branch push requests a GitHub prerelease. RCs do not replace the latest stable release. A dry release plan validates inputs without tags or publication. Native files are transferred as artifacts rather than caches. For Tauri, the project-owned Cargo/Mise task stages NSIS output for Windows RCs and can stage MSI output for stable releases.
-
-### Cargo workspace sibling dependencies
-
-Cargo requires every dependency of a published crate to include a `version` requirement (`cargo publish` rejects path-only entries such as `helper = { path = "../helper" }`). Declare sibling versions explicitly in `[dependencies]` (using a release-compatible range such as `>=0.1.0` when using tag-driven versions) or through root `[workspace.dependencies]` inheritance so each crate stays publishable under standard Cargo conventions. Premise validates this during `pm release preflight` and fails with an actionable error instead of rewriting dependency tables automatically.
+- [CLI Reference: `pm release`](../api/cli.md#pm-release)
+- [Core Lifecycle API: Releases](../api/lifecycle.md#releases)
+- [Architecture overview](index.md)
+- [Version module](version.md)
+- [Package Manager module](package-manager.md)
+- [Automated CI](../guides/ci.md)

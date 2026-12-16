@@ -24,16 +24,47 @@ If you already initialized Premise without infrastructure, add it later:
 pm infra setup --pulumi-lang go
 ```
 
-Setup creates `infra/env` and `infra/shared`, adds the missing `on-deploy.yml`, preserves existing workspace files and tool pins, and leaves backend configuration to you. If anything already exists under `infra/`, setup stops without modifying files. Without infrastructure, initialization omits the manual deployment workflow. Each program's `Pulumi.yaml` selects its language runtime, and root `mise.toml` pins Pulumi and runtime versions. Use ordinary language imports (for example from `infra/components/`) to share code across stacks.
+Setup creates `infra/env` and `infra/shared`, adds the missing `on-deploy.yml`, preserves existing workspace files and tool pins, and leaves backend configuration to you:
+
+```text
+my-workspace/
+├── .github/
+│   └── workflows/
+│       ├── on-commit.yml
+│       ├── on-deploy.yml
+│       └── on-merge.yml
+├── apps/
+├── infra/
+│   ├── env/
+│   │   ├── Pulumi.yaml
+│   │   ├── go.mod
+│   │   └── main.go
+│   └── shared/
+│       ├── Pulumi.yaml
+│       ├── go.mod
+│       └── main.go
+├── libs/
+├── mise.toml
+└── premise.yaml
+```
+
+If anything already exists under `infra/`, setup stops without modifying files. Without infrastructure, initialization omits the manual deployment workflow. Each program's `Pulumi.yaml` selects its language runtime, and root `mise.toml` pins Pulumi and runtime versions. Use ordinary language imports (for example from `infra/components/`) to share code across stacks.
 
 Premise auto-detects `infra/env/Pulumi.yaml` and `infra/shared/Pulumi.yaml` even when `workspace.infra` is omitted from `premise.yaml`. Platform repositories that manage only organization-wide shared resources can keep only `infra/shared/Pulumi.yaml`. Configure your default backend cloud provider once in global Premise configuration (`~/.config/premise/config.yaml`, overridable through `PREMISE_CONFIG` or `$XDG_CONFIG_HOME`) so Premise derives each workspace bucket by convention (`gs://<project>-premise-<workspace-slug>`) from `workspace.name` and creates and hardens it automatically during `pm init --infra`, `pm infra setup`, and as a fallback on the first `pm infra apply`:
 
-```sh
-pm config set backend.provider gcp
-pm config set backend.gcp.account ops@cloudvoyant.com
-pm config set backend.gcp.project my-gcp-project
-pm config set backend.gcp.ci_service_account deploy@my-gcp-project.iam.gserviceaccount.com
-pm config show
+```console
+$ pm config set backend.provider gcp
+$ pm config set backend.gcp.account ops@cloudvoyant.com
+$ pm config set backend.gcp.project my-gcp-project
+$ pm config set backend.gcp.ci_service_account deploy@my-gcp-project.iam.gserviceaccount.com
+
+$ pm config show
+backend:
+  provider: gcp
+  gcp:
+    account: ops@cloudvoyant.com
+    project: my-gcp-project
+    ci_service_account: deploy@my-gcp-project.iam.gserviceaccount.com
 ```
 
 You can still override the convention by setting an explicit URL on `workspace.infra.backend` (or per environment on `workspace.infra.environments.<env>.backend`), via `PULUMI_BACKEND_URL`, or through a legacy named `workspace.infra.backends` entry. Using a `gs://` backend automatically enables GCP authentication without listing `providers: [gcp]`:

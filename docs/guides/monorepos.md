@@ -13,11 +13,32 @@ A schema `0.3` workspace auto-discovers applications under `apps/*`, libraries u
 pm g :premise-tanstack-start-app
 pm g :premise-e2e
 pm install
-pm projects ls --flow on-commit --json
-pm projects ls --type e2e --json
 ```
 
-Templates define the app, library, or E2E suite contract and runnable tasks. Generation creates new projects; it does not update existing projects. End-to-end projects under `e2e/*` run in CI checks and are excluded from package publication. See [project creation](projects.md) for registry selectors and template authoring.
+Inspect discovered projects and CI eligibility:
+
+```console
+$ pm projects ls --flow on-commit
+web     apps/web     app  workspace  linux
+smoke   e2e/smoke    e2e  workspace  linux
+shared  libs/shared  lib  workspace  linux
+
+$ pm projects ls --type e2e --json
+[
+  {
+    "name": "smoke",
+    "path": "e2e/smoke",
+    "kind": "e2e",
+    "source": "workspace",
+    "check_platforms": ["linux"],
+    "release_platforms": [],
+    "eligible": true,
+    "exclusion_reasons": []
+  }
+]
+```
+
+Templates define the app, library, or E2E suite contract and runnable tasks. Generation creates new projects and does not update existing projects. End-to-end projects under `e2e/*` run in CI checks and are excluded from package publication. See [project creation](projects.md) for registry selectors and template authoring.
 
 ## Run workspace tasks
 

@@ -5,25 +5,13 @@ order: 9
 
 # Task Module
 
-## Purpose
+## Overview
 
-The task module provides the Mise-backed execution boundary for workspace tasks, project tasks, template contracts, and backend publication tasks. Mise remains the source of task definitions and tool versions.
+The task module owns the Mise-backed execution boundary for workspace tasks, project tasks, template contracts, and backend publication tasks, plus typed `mise.toml` parsing and merging. Mise stays the source of task definitions and tool pins. The task module never decides which lifecycle stage to run.
 
-## Design
+## Usage
 
-### API
-
-| API | Use |
-| --- | --- |
-| `RunRootTask(ctx, root, task, ...)` | Run one named task from the workspace root. |
-| `RunProjectTask(ctx, root, project, task, ...)` | Resolve a registered project and run one task from its directory. |
-| `ContractTasks(kind)` | Return required lifecycle task names for an app, library, or `e2e` suite. |
-| `MiseTaskRunner.Run(ctx, directory, additions, arguments...)` | Run a sanitized Mise command for a package-manager backend. |
-| `MiseTaskRunner.TaskExists(ctx, directory, task)` | Check whether a Mise task selector resolves. |
-| `ExtractMiseConfig(label, data)` | Parse a typed Mise configuration. |
-| `MergeMiseConfigs(shared, selected, kind, identity, resolver)` | Merge registry-root and selected-template Mise configuration. |
-
-### Usage
+Run one project task by discovered or declared project name:
 
 ```go
 if err := core.RunProjectTask(ctx, root, "billing", "test", stdin, stdout, stderr); err != nil {
@@ -31,7 +19,7 @@ if err := core.RunProjectTask(ctx, root, "billing", "test", stdin, stdout, stder
 }
 ```
 
-A backend can inspect and execute its publication contract without constructing subprocesses directly:
+Inspect and invoke a backend publication hook through `MiseTaskRunner` without spawning raw subprocesses:
 
 ```go
 runner := core.MiseTaskRunner{Stdout: stdout, Stderr: stderr}
@@ -41,14 +29,73 @@ if err == nil && exists {
 }
 ```
 
-## Implementation Details
+## Design
 
-All execution reaches the private `miseRunner`. It sets the command directory, propagates cancellation through `exec.CommandContext`, sanitizes publication credentials, and permits only explicit environment additions at the call site.
+### Components and Responsibilities
 
-`TaskExists` invokes `mise task info <task> --json`. A Mise “Task not found” exit is converted to `(false, nil)`; other failures remain errors.
+```mermaid
+flowchart LR
+    subgraph Clients["Module clients"]
+        CLI["pm run · pm install"]
+        Core["ci · template · generate · deploy · backends"]
+    end
 
-Project task routing loads `premise.yaml`, resolves `workspace.projects`, constrains the project path to the workspace, and then invokes Mise. Root task routing starts directly from the workspace root.
+    subgraph Module["Task (libs/core/tasks.go · misex.go)"]
+        Router["RunRootTask · RunProjectTask · ContractTasks"]
+        Runner["MiseTaskRunner (credential-sanitized boundary)"]
+        MiseMerge["ExtractMiseConfig · MergeMiseConfigs"]
+    end
 
-Mise merging uses typed tool, task, and environment representations. Contract tasks retain stable names, while non-contract collisions are namespaced by registry identity. Environment conflicts pass through the configured merge-conflict resolver.
+    subgraph Deps["Callees and core deps"]
+        Config["Configuration (LoadManifest)"]
+        Mise["Mise CLI (mise run · mise task info)"]
+    end
 
-The task module does not decide which lifecycle to run. CI, generation, and release modules choose operations and delegate execution here.
+    CLI --> Router
+    Core --> Router
+    Core --> Runner
+    Core --> MiseMerge
+    Router --> Config
+    Router --> Mise
+    Runner --> Mise
+```
+
+- `pm run`, `pm install`, `ci`, `template`, `generate`, and `deploy` route root and project Mise tasks through `Router`.
+- Language backends (`go`, `bun`, `cargo`) use `MiseTaskRunner` to check and run publication hooks in a credential-sanitized environment.
+- `Generate` calls `MiseMerge` to merge root and incoming template `mise.toml` tools, tasks, and env vars.
+
+### Interfaces and Contracts
+
+```go
+func RunRootTask(ctx context.Context, root, task string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error
+func RunProjectTask(ctx context.Context, root, projectName, task string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error
+func ContractTasks(kind string) ([]string, error)
+
+type MiseTaskRunner struct {
+    Stdout io.Writer
+    Stderr io.Writer
+}
+
+func (r MiseTaskRunner) Run(ctx context.Context, directory string, additions map[string]string, arguments ...string) error
+func (r MiseTaskRunner) TaskExists(ctx context.Context, directory, task string) (bool, error)
+
+func ExtractMiseConfig(label string, data []byte) (MiseConfig, error)
+func MergeMiseConfigs(shared, selected MiseConfig, templateKind, registryIdentity string, resolver MergeConflictResolver) (MiseMergeResult, error)
+```
+
+## Implementation
+
+All subprocess calls pass through the private `miseRunner`, which sets the working directory, propagates `context.Context` cancellation via `exec.CommandContext`, strips publication credentials by default, and adds only explicit caller-provided env pairs.
+
+`TaskExists` runs `mise task info <task> --json` and converts a "Task not found" exit into `(false, nil)` while surfacing all other failures as errors.
+
+`MergeMiseConfigs` preserves stable names for contract tasks (`install`, `build`, `test`, `lint`, `format:check`, `cyclo`), namespaces non-contract collisions by registry identity, and routes env conflicts through `MergeConflictResolver`.
+
+## References
+
+- [CLI Reference: `pm run`](../api/cli.md#pm-run)
+- [Core Lifecycle API: Tasks](../api/lifecycle.md#tasks-and-mise-configuration)
+- [Architecture overview](index.md)
+- [Development Environment module](development-environment.md)
+- [CI module](ci.md)
+- [CI Lifecycle Hooks & Linting](../guides/ci-hooks-and-linting.md)

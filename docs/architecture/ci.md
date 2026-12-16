@@ -5,28 +5,13 @@ order: 13
 
 # CI Module
 
-## Purpose
+## Overview
 
-The CI module selects projects, plans runners, and runs project Mise tasks. The Premise action connects hosted jobs to the same CLI commands used locally.
+The CI module selects eligible projects, plans single-runner vs. multi-platform matrices, formats runner-specific step outputs, and executes ordered project Mise tasks (with built-in static-analysis fallbacks). The `cloudvoyant/premise@v0` GitHub Action invokes the exact same `pm ci` commands developers run locally.
 
-## Design
+## Usage
 
-### Responsibilities
-
-```mermaid
-flowchart LR
-    local[Local terminal] --> cli[pm ci]
-    workflow[CI workflow] --> action[Premise action]
-    action --> cli
-    cli --> root[Optional root Mise hook]
-    cli --> tasks[Selected project Mise tasks]
-```
-
-Project tasks own installation, builds, tests, and quality checks. The CLI selects eligible projects and keeps their task order. A root flow hook runs once before the selected project checks.
-
-### Usage
-
-Run the same flow locally or on a hosted runner:
+Run the same flow locally or inside a hosted runner:
 
 ```sh
 pm ci flow on-commit --release none
@@ -34,68 +19,7 @@ pm ci flow on-merge --project desktop --platform macos --release none
 pm ci plan --flow on-commit --json
 ```
 
-```mermaid
-flowchart TD
-    select[Select flow and projects] --> root{Root flow hook exists?}
-    root -->|Yes| custom[Run the root hook]
-    root -->|No| install[Project install]
-    install --> build[Build and test]
-    build --> quality[Lint and format checks]
-    custom --> install
-    quality --> done[Flow completes]
-```
-
-`on-commit` checks feature work across discovered or declared `apps/*`, `libs/*`, and `e2e/*` projects (`e2e/*` projects run `test` plus any defined `build`, `format:check`, or `lint` tasks). With `--environment preview`, it runs the preview environment sequence after checks and publication. `on-merge` checks trunk work. The hosted workflow deploys dev after checks and publication. With `--environment preview --branch NAME`, the local flow destroys that branch's preview. `on-deploy` runs a manually selected environment. Workflows use the `has_infra`, `has_env_infra`, `has_shared_infra`, and `has_migrations` plan outputs — which reflect auto-detected `infra/{env,shared}/Pulumi.yaml` and discovered `migrate` hooks even when `workspace.infra` or `workspace.deployment` are omitted — to skip unneeded deployment jobs.
-
-```mermaid
-flowchart TD
-    Commit[on-commit checks] --> Publish[Publish eligible artifacts]
-    Publish --> Preview[on-commit with preview environment]
-    Manual[Manual on-deploy] --> Environment[Environment sequence]
-    Preview --> Environment
-    Environment --> Existing{Saved application resources?}
-    Existing -->|Yes| Migrate[Optional migrations]
-    Migrate --> Apply[Preview and apply infra]
-    Existing -->|No| First[Preview and apply infra]
-    First --> FirstMigrate[Optional migrations]
-    Apply --> Deploy[Deploy and health checks]
-    FirstMigrate --> Deploy
-    Merge[on-merge with preview environment] --> Cleanup[Destroy preview]
-```
-
-Hosted workflows call pm infra, pm migrate, and pm deploy in separate steps. The local CI flow calls the same module APIs. Clients apply database changes before an existing environment's migrations. See the [infrastructure module](infrastructure.md) for application rollback.
-
-### Libraries installed from Git
-
-A source-only library installs directly from Git and needs no compiled release files or package registry. For a Lua plugin under `libs/lua-plugin` in schema `0.3`, omit `package_managers` (or leave it empty) and let Premise auto-discover the project:
-
-```yaml
-workspace:
-  name: lua-plugin
-  schema-version: "0.3"
-```
-
-Explicit `0.2` manifests with `package_managers: []`, `providers`, and `projects` declarations continue to work unchanged. Do not add an unrelated backend or a `generic` entry. Unknown backend names remain errors.
-
-The existing plan, flow, release, and packages action operations support this configuration. After validation, the release operation creates or reuses the version tag and publishes a GitHub release with a changelog. GitHub provides source downloads for the tag. No `publish`, `publish:rc`, or `release:build` Mise hook is required for this publication.
-
-Stable releases keep the existing commit-based version rules. An RC release still requires a marked feature-branch push. The package operation reports a successful skip when no registry publisher is configured. `pm release --build` also reports a successful skip when there are no downloadable artifacts. GitHub publication still requires a token with permission to write repository contents.
-
-### Hosted matrix
-
-A matrix is a set of project and operating-system jobs. The planner includes single-platform projects when another project requires several runners.
-
-```mermaid
-flowchart TD
-    schedule[pm ci plan] --> choice{One runner OS?}
-    choice -->|Yes| single[One filtered flow]
-    choice -->|No| root[Run root hook once]
-    root --> expand[CI expands project/platform rows]
-    expand --> rows[Each row runs its filtered flow]
-    rows --> staged[Collect staged files]
-    single --> staged
-    staged --> downstream[Release workflow consumes files]
-```
+In hosted GitHub Actions workflows, `cloudvoyant/premise@v0` plans once and fans out matrix rows with `--skip-root`:
 
 ```yaml
 - uses: cloudvoyant/premise@v0
@@ -115,24 +39,100 @@ flowchart TD
     release: none
 ```
 
-### CI provider outputs
+### Libraries installed from Git
 
-`pm ci plan --ci-output` formats the plan through the workspace's configured CI provider. The GitHub adapter writes step-output values, including the task matrix and migration matrix. `--json` returns the runner-independent plan. `--github-output` remains a compatibility alias for existing released workflows. CI-specific formatting lives under `libs/core/providers`, not in command handlers or workflow Python scripts.
+A source-only library (for example a Lua plugin under `libs/lua-plugin`) installs directly from Git and needs no package manager backend or compiled release files. Omit `package_managers` in schema `0.3` and let Premise auto-discover the library:
 
-### API
+```yaml
+workspace:
+  name: lua-plugin
+  schema-version: "0.3"
+```
 
-| CLI command | Action command | Behavior |
-| --- | --- | --- |
-| `pm ci plan --flow FLOW` | `plan` | Return the runner schedule. |
-| `pm ci flow FLOW` | `flow` | Run host-compatible tasks. |
-| `pm ci flow FLOW --project NAME --platform OS` | `flow-matrix` | Run one declared project/platform pair. |
+After checks pass, `pm release` creates the SemVer tag and GitHub Release with a changelog, while the package publication step reports a clean skip.
 
-See [Project](project.md) for declarations and project listing, [Release](release.md) for publication, and [Infrastructure](infrastructure.md) for deployment commands.
+## Design
 
-## Implementation Details
+### Components and Responsibilities
 
-`--project` and `--platform` filter work without changing task order. An unfiltered local flow excludes projects that require another operating system. A matrix row requires a matching host. `--root-only` runs the workspace hook. `--skip-root` prevents repeated root work in matrix rows.
+```mermaid
+flowchart LR
+    subgraph Clients["Module clients"]
+        Dev["Local terminal (pm ci plan · flow)"]
+        Action["cloudvoyant/premise@v0 (on-commit · on-merge · on-deploy)"]
+    end
 
-`pm ci plan --github-output` writes `mode`, `runner`, `matrix`, `native`, and `release_version` to `GITHUB_OUTPUT`. `--json` reports the same schedule locally. GitHub owns job dependencies and file transfer. Native output uses job artifacts.
+    subgraph Module["CI (libs/core/ci.go)"]
+        Planner["PlanCISchedule (mode · matrix · infra · submodules)"]
+        Executor["RunCIFlowWithOptions (root hook & project contract)"]
+    end
 
-A `[publish-rc]` push can select RC publication after validation. Pull requests never publish. Platform jobs stage files but cannot publish independently. Release credentials belong to publication jobs.
+    subgraph Deps["Callees and core deps"]
+        Config["Configuration & Project"]
+        Task["Task module (Mise execution)"]
+        PM["PackageManagerBackend (StaticAnalysisDefaults)"]
+        Prov["CIProvider (github · gitlab outputs)"]
+        Deliv["Infra · Migrations · Deploy"]
+    end
+
+    Dev --> Planner
+    Dev --> Executor
+    Action --> Dev
+    Planner --> Config
+    Planner --> Prov
+    Executor --> Task
+    Executor --> PM
+    Executor --> Deliv
+```
+
+- `PlanCISchedule` evaluates discovered and declared projects, `.gitmodules` presence, `infra/{env,shared}/Pulumi.yaml` presence, and migration groups to emit `mode` (`single`, `matrix`, or `none`) and runner outputs via `CIProvider`.
+- `RunCIFlowWithOptions` executes the optional root flow hook once, then runs each selected project's task contract (`mise install -> build -> test -> format:check -> lint -> cyclo`, falling back to `StaticAnalysisDefaults` when a project omits static-analysis tasks).
+- When `--environment` is passed locally, `Executor` calls the same `Migrate`, `Infra`, and `Deploy` APIs that hosted workflows invoke in separate steps.
+
+### Data and Control Flow
+
+```mermaid
+flowchart TD
+    Plan["pm ci plan"] --> Mode{"Single OS or multi-platform?"}
+    Mode -->|Single| Single["One runner: root hook -> per-project contract"]
+    Mode -->|Multi| Root["Plan job runs root hook once (--root-only)"]
+    Root --> Matrix["Matrix rows: project x platform (--skip-root)"]
+    Single --> Staged["Optional staged native files"]
+    Matrix --> Staged
+    Staged --> Release["pm release (on-merge or [publish-rc])"]
+    Release --> Delivery["Optional infra / migrate / deploy"]
+```
+
+### Interfaces and Contracts
+
+```go
+type CIFlow string
+
+const (
+    CIFlowOnCommit CIFlow = "on-commit"
+    CIFlowOnMerge  CIFlow = "on-merge"
+    CIFlowOnDeploy CIFlow = "on-deploy"
+)
+
+func PlanCISchedule(ctx context.Context, root string, manifest Config, flow CIFlow, environment, branch string) (CISchedule, error)
+func WriteCIPlanOutputs(output io.Writer, provider string, plan CISchedule) error
+func RunCIFlowWithOptions(ctx context.Context, root string, flow CIFlow, environment string, releaseMode CIReleaseMode, options CIFlowOptions, stdin io.Reader, stdout, stderr io.Writer) error
+```
+
+## Implementation
+
+`--project` and `--platform` filter work without changing task order. Unfiltered local flows skip projects targeting another OS, while matrix rows require a matching host. `--root-only` runs only the root flow hook, and `--skip-root` avoids duplicating root work across matrix workers.
+
+`pm ci plan --ci-output` delegates output formatting (`mode`, `runner`, `matrix`, `has_infra`, `has_env_infra`, `has_shared_infra`, `has_submodules`, `submodules`, `migrations`, `release_version`) to `libs/core/providers` (`--github-output` remains a compatibility alias).
+
+Pull requests never publish. `[publish-rc]` feature pushes trigger RC publication after all matrix checks pass, keeping release credentials strictly inside publication jobs.
+
+## References
+
+- [CLI Reference: `pm ci`](../api/cli.md#ci-and-releases)
+- [Core Lifecycle API: CI](../api/lifecycle.md#ci-planning-and-execution)
+- [Architecture overview](index.md)
+- [Project module](project.md)
+- [Release module](release.md)
+- [Automated CI](../guides/ci.md)
+- [CI Lifecycle Hooks & Linting](../guides/ci-hooks-and-linting.md)

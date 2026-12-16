@@ -19,12 +19,30 @@ Install [Mise](https://mise.jdx.dev/) for project tools. Update Premise with `pm
 
 ## Create a workspace
 
-```sh
-mkdir my-product
-cd my-product
-pm init
-pm g :premise-tanstack-start-app
-pm install
+```console
+$ mkdir my-product && cd my-product
+$ git init
+$ pm init
+Does this workspace need infrastructure? [y/N] n
+Initialized /path/to/my-product/premise.yaml
+$ pm g :premise-tanstack-start-app
+$ pm install
+```
+
+Generated workspace layout:
+
+```text
+my-product/
+├── .github/
+│   └── workflows/
+│       ├── on-commit.yml
+│       └── on-merge.yml
+├── apps/
+│   └── web/
+│       └── mise.toml
+├── libs/
+├── mise.toml
+└── premise.yaml
 ```
 
 Answer the template questions to name your app. Premise places application files under `apps/` and library files under `libs/`, and records template provenance in `premise.yaml` without storing questionnaire answers. In schema `0.3`, projects containing `mise.toml` under `apps/*`, `libs/*`, and `e2e/*` are also auto-discovered even without manual `premise.yaml` entries.
@@ -64,12 +82,27 @@ mise run --jobs 1 '//...:test'
 
 Create a registry and test its templates:
 
-```sh
-pm init --kind template-registry
-pm template init app
-pm template init e2e
-pm template ls
-pm template test
+```console
+$ pm init --kind template-registry
+$ pm template init app
+$ pm template init e2e
+$ pm template ls
+premise-app
+premise-e2e
+premise-lib
+$ pm template test
+```
+
+Generated template registry layout:
+
+```text
+my-registry/
+├── premise.yaml
+└── templates/
+    ├── premise-app/
+    │   └── mise.toml
+    └── premise-e2e/
+        └── mise.toml
 ```
 
 Register template questions and literal substitutions in `premise.yaml`. Templates remain valid projects before generation. Root files listed in `template_registry.workspace_files` merge with the client. Use `template_registry.workspace_init_files` for quality rules that are copied only when missing. Later templates preserve those client rules. Premise asks about other conflicting root files before it writes the generated project.

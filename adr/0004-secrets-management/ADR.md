@@ -110,4 +110,4 @@ Chosen option: **Option 3: Runtime injection via `fnox` + GCP Secret Manager eve
 - [CLO-246](https://linear.app/cloudvoyant/issue/CLO-246/support-local-fnox-access-to-shared-openbase-provider-secrets-in): OpenBase and consumer repository rollout for `openbase-provider-secrets`
 - [docs/architecture/secrets.md](../../docs/architecture/secrets.md): Prior local env files architecture
 - [docs/guides/secrets-and-config.md](../../docs/guides/secrets-and-config.md): Secrets and configuration guide
-- [docs/providers/README.md](../../docs/providers/README.md): Provider authentication contract
+- [docs/providers/index.md](../../docs/providers/index.md): Provider authentication contract

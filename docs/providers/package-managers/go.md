@@ -42,19 +42,20 @@ libs/math/mise.toml
 
 ## Choose publication tasks
 
-The library template asks whether to run publication tasks. Premise records your answer in `premise.yaml`:
+In schema `0.3`, Go libraries under `libs/<name>` with a `mise.toml` are auto-discovered and public by default. You do not need a `workspace.projects` entry in `premise.yaml` unless you override defaults.
+
+Add a minimal override entry only when you skip publication tasks (`public: false`, such as for an internal library or CLI app) or set a custom `registry` or CLI `binary`:
 
 ```yaml
 workspace:
   projects:
-    - name: math
-      path: libs/math
-      template: cloudvoyant/premise-go:premise-go-lib
+    - name: internal-helpers
+      path: libs/internal-helpers
       package:
-        public: true
+        public: false
 ```
 
-Set `public: false` to skip that project's publication tasks. If you omit the field, it defaults to `true`. Both settings keep the source in the shared module download. To restrict external imports, use Go's [internal directories](https://pkg.go.dev/cmd/go#hdr-Internal_Directories).
+Both `public: true` (the default) and `public: false` keep the source in the shared module download. Setting `public: false` only skips publication tasks for that project. To restrict external imports, use Go [internal directories](https://pkg.go.dev/cmd/go#hdr-Internal_Directories).
 
 ## Use a released library
 

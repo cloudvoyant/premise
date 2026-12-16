@@ -23,6 +23,6 @@ Each publishable project under `libs/<name>` or `apps/<name>` uses its direct `p
 
 ## Publishing and releases
 
-- **Preflight:** Premise validates workspace dependencies, checks that the target version does not already exist in the registry, and requires `NODE_AUTH_TOKEN` before tagging.
-- **Channels:** Stable releases publish to the `latest` dist-tag; `[publish-rc]` releases publish to the `rc` dist-tag.
-- **Binaries / Docker:** Not built-in for Bun; override via custom mise release tasks when needed.
+- Preflight: Premise checks workspace dependencies, checks that the target version does not exist in the registry, and requires `NODE_AUTH_TOKEN` before tagging.
+- Channels: Stable releases publish to the `latest` dist-tag. `[publish-rc]` releases publish to the `rc` dist-tag.
+- Binaries and Docker: Not built-in for Bun. Override via custom mise release tasks when needed.

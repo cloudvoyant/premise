@@ -5,109 +5,127 @@ order: 10
 
 # Package Manager Module
 
-## Purpose
+## Overview
 
-Package-manager backends translate native manifests and commands into one contract. Go, Cargo, and Bun share the repository version and release flow.
+The package-manager module defines the `PackageManagerBackend` plugin contract that translates native Go, Bun, and Cargo manifests, dependency merges, static-analysis defaults, and release publication into one core interface. Core owns generation and release sequencing and never imports `libs/core/backends`.
 
-## Design
+## Usage
 
-### Usage
-
-Select backends in `premise.yaml`:
+Enable active backends in `premise.yaml`:
 
 ```yaml
 workspace:
   package_managers: [go, cargo, bun]
 ```
 
-The CLI registers built-ins. Library clients call `core.RegisterPackageManagerBackend(backend)` before generation or release.
+Register built-in backends at startup from Go callers (done automatically by `apps/premise`):
 
-### Components
+```go
+if err := backends.RegisterPackageManagers(); err != nil {
+    return err
+}
+```
+
+## Design
+
+### Components and Responsibilities
 
 ```mermaid
 flowchart LR
-    Client["CLI or library client"] --> Core["Generate, release, and CI"]
-    Core --> Contract["PackageManagerBackend"]
-    Contract --> Go["Go"]
-    Contract --> Cargo["Cargo"]
-    Contract --> Bun["Bun"]
-    Contract --> Merge["Merge: shared dependency policy"]
+    subgraph Clients["Module clients"]
+        CLI["apps/premise startup (registers backends)"]
+        Core["generate · ci · release"]
+    end
+
+    subgraph Module["Package Manager (libs/core/package_manager_backend.go)"]
+        Registry["Backend registry & ecosystem conflict check"]
+        Contract["PackageManagerBackend & StaticAnalysisDefaults"]
+    end
+
+    subgraph Deps["Callees and core deps"]
+        Go["backends.Go (go.mod · golangci-lint · gocyclo)"]
+        Bun["backends.Bun (package.json · oxlint · oxfmt)"]
+        Cargo["backends.Cargo (Cargo.toml · clippy · rustfmt)"]
+        Merge["Merge module (MergeDependencies)"]
+        Task["Task module (MiseTaskRunner)"]
+    end
+
+    CLI -.->|"registers"| Registry
+    Core --> Registry
+    Registry --> Contract
+    Contract --> Go
+    Contract --> Bun
+    Contract --> Cargo
+    Go --> Merge
+    Bun --> Merge
+    Cargo --> Merge
+    Bun --> Task
+    Cargo --> Task
 ```
 
-| Component      | Responsibility                                                             |
-| -------------- | -------------------------------------------------------------------------- |
-| Backend        | Parse and write native syntax; prepare membership; run native commands.    |
-| Merge          | Combine dependency lists and resolve conflicts.                            |
-| Generate       | Stage the candidate, run checks, capture outputs, and apply with rollback. |
-| Release and CI | Choose the version and sequence checks, publication, and deployment.       |
+- `apps/premise` registers `backends.Go`, `backends.Bun`, and `backends.Cargo` at startup so `libs/core` stays free of concrete backend imports.
+- `generate` queries `ManagedWorkspaceFiles` and `PrepareGeneration` to merge native roots (`go.mod`, `Cargo.toml`, `package.json`) and regenerate locks inside disposable candidates.
+- `ci` queries `StaticAnalysisDefaults` when a project omits `format`, `format:check`, `lint`, `lint:fix`, or `cyclo` in `mise.toml`.
+- `release` queries `PreflightPublication`, `CreateGoReleaserConfig`, and `PublishPackages` in a fixed order.
 
-```mermaid
-flowchart LR
-    Inputs["Shared and client manifests"] --> Parse["Backend: ParseDependencies"]
-    Parse --> Dependencies["MergeDependencies"]
-    Dependencies --> Write["Backend: WriteDependencies"]
-    Write --> Candidate["Generate: validate candidate"]
-    Candidate --> Apply["Apply files with rollback"]
-```
-
-### Core types and API
-
-| Type | Contents |
-| --- | --- |
-| `PackageManagerBackend` | One interface for parsing, generation, metadata, and release hooks. |
-| `Dependency` | Name, scope, version, native options, and indirect flag. |
-| `PackageGenerationContext` | Staged project, original client files, declared shared files, project paths, and conflict resolver. |
-| `PackageMetadata` | Name, version, path, registry, visibility, and publication capability. |
-
-| Backend methods | Role |
-| --- | --- |
-| `ID`, `Ecosystem`, `SupportsPackages` | Identify the backend, ecosystem compatibility, and package support. |
-| `GetPackageMetadata`, `ValidatePackage` | Read and validate native package details. |
-| `ParseDependencies`, `WriteDependencies` | Translate native manifests to and from the common dependency model. |
-| `ManagedWorkspaceFiles`, `PrepareGeneration` | Declare native root ownership and prepare contents. No selected native manifest means no native contribution. |
-| `WillPublishOk`, `PreflightPublication`, `PublishesFromGitTag` | Check package and workspace publication requirements, including checks required before tagging. |
-| `ReleaseTools`, `CreateGoReleaserConfig`, `ReleaseWorkspace` | Supply tools, artifacts, and the build directory. |
-| `PublishPackages` | Publish eligible packages with the shared version. |
-
-## Maintainer notes
-
-### Native roots
-
-| Backend | Roots | Project layout |
-| --- | --- | --- |
-| Go | `go.mod`, `go.sum` | One root module; packages under `apps/` and `libs/`; shared dependencies. |
-| Cargo | `Cargo.toml`, `Cargo.lock` | Root workspace; project crates retain their own manifests. |
-| Bun | `package.json`, `bun.lock`, `bun.lockb` | Root workspace; projects retain their own manifests. |
-
-Backend preparation preserves client identity and settings. Registry identity and membership do not replace them. Native install tasks regenerate locks and Go checksums inside the candidate. Go removes the selected project's nested module files; it rejects existing independent modules rather than converting them.
-
-```mermaid
-flowchart LR
-    Root["Go root module"] --> App["apps/cli"]
-    Root --> Lib["libs/example"]
-    Tag["Shared repository tag: v4.0.0"] --> Root
-    Root --> Import["example.com/repo/v4/libs/example"]
-```
-
-Go's `package.public: false` skips project publication tasks. Source still belongs to the root module. `package.main` and `package.binary` select application entry points and executable names.
-
-### Release boundary
+### Data and Control Flow
 
 ```mermaid
 flowchart LR
     Checks["Root and project checks"] --> Preflight["Git-distributed package preflight"]
     Preflight --> Tag["Shared tag and GitHub release"]
-    Tag --> Packages["Registry publication and package tasks"]
-    Packages --> Deploy["Existing deployment flow"]
+    Tag --> Packages["Registry publication (Cargo · Bun)"]
+    Packages --> Deploy["Environment deployment"]
 ```
 
-Go source is available at the shared tag. Cargo and Bun upload to their registries afterward. Core owns this ordering; backends supply native checks and tasks.
+### Interfaces and Contracts
 
-| Where to look                             | Responsibility                           |
-| ----------------------------------------- | ---------------------------------------- |
-| `libs/core/backends/{go,cargo,bun}.go`    | Native behavior and serialization.       |
-| `libs/core/merge.go`                      | Shared merge policy.                     |
-| `libs/core/generate.go`                   | Candidate staging, checks, and rollback. |
-| `libs/core/release.go`, `libs/core/ci.go` | Release and CI sequencing.               |
+```go
+func RegisterPackageManagerBackend(backend PackageManagerBackend) error
+func StaticAnalysisDefaultsForProject(root, projectPath string, manifest Config) (StaticAnalysisDefaults, bool, error)
 
-See [Merge](merge.md), [Generate](generate.md), [Release](release.md), and the [Go guide](../providers/package-managers/go.md).
+type PackageManagerBackend interface {
+    ID() string
+    Ecosystem() string
+    SupportsPackages() bool
+
+    GetPackageMetadata(root string, template Template) (PackageMetadata, bool, error)
+    ValidatePackage(root string, template Template) error
+    ParseDependencies(manifest []byte) ([]Dependency, error)
+    WriteDependencies(manifest []byte, dependencies []Dependency) ([]byte, error)
+
+    ManagedWorkspaceFiles() []string
+    PrepareGeneration(PackageGenerationContext) ([]MergeEntry, error)
+
+    WillPublishOk(context.Context, string, Template, string, string) (bool, error)
+    PreflightPublication(context.Context, string, string, string) error
+    PublishesFromGitTag() bool
+    ReleaseTools(string, Config) ([]string, error)
+    CreateGoReleaserConfig(root string, manifest Config) (string, error)
+    ReleaseWorkspace(context.Context, string, io.Writer, io.Writer) (string, bool, error)
+    PublishPackages(context.Context, string, string, string, io.Writer, io.Writer) error
+
+    StaticAnalysisDefaults(root, projectPath string) (StaticAnalysisDefaults, bool, error)
+}
+```
+
+## Implementation
+
+### Native root ownership
+
+- Go (`libs/core/backends/go.go`): owns root `go.mod` and `go.sum` as one shared module across `apps/` and `libs/`. Removes nested module files on generated projects and rejects existing independent modules instead of converting them. Setting `package.public: false` skips publication tasks while keeping code in the root module.
+- Cargo (`libs/core/backends/cargo.go`): owns root workspace `Cargo.toml` and `Cargo.lock` while project crates keep their own manifests. Requests serial GoReleaser execution for Rust binaries.
+- Bun (`libs/core/backends/bun.go`): owns root workspace `package.json` and `bun.lock` / `bun.lockb` while packages keep their own `package.json`.
+
+### Ecosystem conflict protection
+
+Two backends claiming the same `Ecosystem()` (for example `bun` and `pnpm` both claiming `npm`) fail validation during release and generation resolution so conflicting lockfiles never overwrite each other.
+
+## References
+
+- [Core Lifecycle API: Package manager backends](../api/lifecycle.md#package-manager-backends)
+- [Architecture overview](index.md)
+- [Merge module](merge.md)
+- [Generate module](generate.md)
+- [Release module](release.md)
+- [Package Manager Providers](../providers/package-managers/index.md)
