@@ -202,10 +202,42 @@ func executeStaticAnalysisDefaults(root, directory, projectPath string, manifest
 		args = append(args, "--")
 		args = append(args, stage...)
 		if err := execMise(args); err != nil {
+			if retryErr, retried := retryMissingCargoComponent(stage, toolSpecs, args, execMise); retried {
+				if retryErr == nil {
+					continue
+				}
+				return true, retryErr
+			}
 			return true, err
 		}
 	}
 	return true, nil
+}
+
+func retryMissingCargoComponent(stage, toolSpecs, args []string, execMise func([]string) error) (error, bool) {
+	if len(stage) < 2 || stage[0] != "cargo" {
+		return nil, false
+	}
+	var component string
+	switch stage[1] {
+	case "clippy":
+		component = "clippy"
+	case "fmt":
+		component = "rustfmt"
+	default:
+		return nil, false
+	}
+	probeArgs := append([]string{"exec"}, toolSpecs...)
+	probeArgs = append(probeArgs, "--", "cargo", stage[1], "--version")
+	if execMise(probeArgs) == nil {
+		return nil, false
+	}
+	addArgs := append([]string{"exec"}, toolSpecs...)
+	addArgs = append(addArgs, "--", "rustup", "component", "add", component)
+	if addErr := execMise(addArgs); addErr != nil {
+		return nil, false
+	}
+	return execMise(args), true
 }
 
 func filterUndeclaredStaticTools(root, projectPath string, tools map[string]string) map[string]string {

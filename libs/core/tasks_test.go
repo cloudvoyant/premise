@@ -175,6 +175,60 @@ func TestStaticAnalysisFallbackExecution(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("when a pinned rust toolchain is missing the clippy component", func(t *testing.T) {
+		root := t.TempDir()
+		projectDir := filepath.Join(root, "apps", "cli")
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "mise.toml"), []byte("[tools]\nrust = \"1.88.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		useTestPackageManagers(t, testPackageManager{
+			id: "cargo",
+			staticDefaults: func(_, _ string) (StaticAnalysisDefaults, bool, error) {
+				return StaticAnalysisDefaults{
+					Tools: map[string]string{"rust": "stable"},
+					Commands: map[string]string{
+						"cyclo": "cargo clippy -p cli --all-targets -- -D clippy::cognitive_complexity",
+					},
+				}, true, nil
+			},
+		})
+		manifest := NewManifest("fixture")
+		installed := false
+		var calls []string
+
+		ran, err := executeStaticAnalysisDefaults(root, projectDir, "apps/cli", manifest, "cyclo", func(args []string) error {
+			joined := strings.Join(args, " ")
+			calls = append(calls, joined)
+			switch {
+			case strings.Contains(joined, "rustup component add clippy"):
+				installed = true
+				return nil
+			case strings.Contains(joined, "cargo clippy") && !installed:
+				return errors.New("cargo-clippy is not installed")
+			default:
+				return nil
+			}
+		})
+
+		t.Run("it installs clippy on the pinned toolchain and retries once", func(t *testing.T) {
+			if err != nil || !ran {
+				t.Fatalf("executeStaticAnalysisDefaults() = (%v, %v)", ran, err)
+			}
+			want := []string{
+				"exec -- cargo clippy -p cli --all-targets -- -D clippy::cognitive_complexity",
+				"exec -- cargo clippy --version",
+				"exec -- rustup component add clippy",
+				"exec -- cargo clippy -p cli --all-targets -- -D clippy::cognitive_complexity",
+			}
+			if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("calls =\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	})
 }
 
 func installMiseTaskShim(t *testing.T) string {
