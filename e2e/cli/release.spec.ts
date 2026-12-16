@@ -880,6 +880,7 @@ exit 0
           await h.run("bash", [join(REPO_ROOT, "install.sh")], {
             expectSuccess: true,
             env: {
+              VERSION: "",
               GITHUB_TOKEN: "",
               GH_TOKEN: "",
               PREMISE_GITHUB_TOKEN: "test-scoped-token",
