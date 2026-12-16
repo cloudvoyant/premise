@@ -29,7 +29,7 @@ $ pm ci plan --flow on-commit --json
   "matrix": [
     { "project": "public-lib", "platform": "linux", "runner": "ubuntu-22.04", "checks": true, "native": false, "artifact": "public-lib-linux" },
     { "project": "cli", "platform": "linux", "runner": "ubuntu-22.04", "checks": true, "native": true, "artifact": "cli-linux" },
-    { "project": "cli", "platform": "macos", "runner": "macos-14", "checks": false, "native": true, "artifact": "cli-macos" },
+    { "project": "cli", "platform": "macos", "runner": "macos-latest", "checks": false, "native": true, "artifact": "cli-macos" },
     { "project": "cli", "platform": "windows", "runner": "windows-2022", "checks": false, "native": true, "artifact": "cli-windows" }
   ],
   "migrations": []
@@ -51,7 +51,9 @@ flowchart TD
     Manual[Manual on-deploy] --> Promote[Promote retained artifacts to dev, stage, prod, or apply shared]
 ```
 
-`on-commit.yml` creates or updates previews on feature pushes when `has_env_infra` is `true`. Pull requests run checks without publishing. `on-merge.yml` applies `infra/shared` first and then `dev` inside `deploy-dev` on `main` after checks and publication, and destroys previews after merge or branch deletion when `has_env_infra` is `true`. Shared-only platform repositories with no `apps/` or `libs/` emit `mode=none` and apply `infra/shared` while skipping preview and `dev` steps. `on-deploy.yml` is manual-only and supports `shared`, `dev`, `stage`, `prod`, and `preview`. Libraries publish artifacts without creating GitHub deployment environments. Workspaces without infrastructure omit the manual deployment workflow. Running `pm infra setup` adds it later.
+`on-commit.yml` creates or updates previews on feature pushes when `has_env_infra` is `true`, and runs read-only shared infrastructure preview (`pm infra setup --env shared` and `pm infra plan --env shared`, without apply) when `has_shared_infra` is `true` and `has_env_infra` is `false`. Pull requests run checks without publishing. `on-merge.yml` applies `infra/shared` first and then `dev` inside `deploy-dev` on `main` after checks and publication, and destroys previews after merge or branch deletion when `has_env_infra` is `true`. Shared-only platform repositories with no `apps/` or `libs/` emit `mode=none`, run their root `on-commit` and `on-merge` hooks, preview `infra/shared` on commit, and apply `infra/shared` on merge while skipping preview and `dev` steps. `on-deploy.yml` is manual-only and supports `shared`, `dev`, `stage`, `prod`, and `preview`. Libraries publish artifacts without creating GitHub deployment environments. Workspaces without infrastructure omit the manual deployment workflow. Running `pm infra setup` adds it later.
+
+Hosted `macos` targets run on `macos-latest`. On `windows-2022`, `cloudvoyant/premise@v0` ensures `unzip` is available before `jdx/mise-action` and falls back to building `pm.exe` with Go `1.25` when `install-premise: pre-built` is requested. On Linux and macOS, `action.yml` passes a scoped `PREMISE_GITHUB_TOKEN` to `install.sh` so `/releases/latest` lookups stay authenticated on floating tags such as `@v0`.
 
 For a local environment flow, select an existing release:
 

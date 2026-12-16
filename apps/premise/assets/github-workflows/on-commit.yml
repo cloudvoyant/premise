@@ -51,11 +51,11 @@ jobs:
           flow: on-commit
           release: auto
           install-premise: pre-built
-      - name: Initialize submodules before matrix root hooks
-        if: steps.plan.outputs.mode == 'matrix' && steps.plan.outputs.submodules == 'recursive'
+      - name: Initialize submodules before root hooks
+        if: (steps.plan.outputs.mode == 'matrix' || steps.plan.outputs.mode == 'none') && steps.plan.outputs.submodules == 'recursive'
         run: git submodule update --init --recursive
-      - name: Run the root hook once before matrix rows
-        if: steps.plan.outputs.mode == 'matrix'
+      - name: Run the root hook once
+        if: steps.plan.outputs.mode == 'matrix' || steps.plan.outputs.mode == 'none'
         uses: cloudvoyant/premise@v0
         with:
           command: flow
@@ -223,7 +223,8 @@ jobs:
   deploy:
     needs: [plan, single, matrix, publish-release, publish-packages]
     if: >-
-      always() && !cancelled() && needs.plan.outputs.has_env_infra == 'true' &&
+      always() && !cancelled() &&
+      (needs.plan.outputs.has_env_infra == 'true' || needs.plan.outputs.has_shared_infra == 'true') &&
       github.event_name == 'push' && needs.plan.result == 'success' &&
       (needs.plan.outputs.mode == 'none' || needs.single.result == 'success' || needs.matrix.result == 'success') &&
       needs.single.result != 'failure' && needs.matrix.result != 'failure' &&
@@ -245,23 +246,34 @@ jobs:
         env:
           PM_CI_VARS: ${{ toJSON(vars) }}
           PREMISE_CI_SECRETS: ${{ secrets.PREMISE_CI_SECRETS }}
-        run: mise exec -- pm infra auth --ci --env "$PM_ENV" --env-file "$GITHUB_ENV"
+        run: mise exec -- pm infra auth --ci --env "${{ needs.plan.outputs.has_env_infra == 'true' && 'preview' || 'shared' }}" --env-file "$GITHUB_ENV"
+      - name: Prepare shared infrastructure
+        if: needs.plan.outputs.has_env_infra != 'true' && needs.plan.outputs.has_shared_infra == 'true'
+        run: pm infra setup --env shared
+      - name: Preview shared infrastructure
+        if: needs.plan.outputs.has_env_infra != 'true' && needs.plan.outputs.has_shared_infra == 'true'
+        run: pm infra plan --env shared
       - name: Inspect environment
+        if: needs.plan.outputs.has_env_infra == 'true'
         id: infrastructure
         run: |
           echo "exists=$(pm infra exists --env "$PM_ENV" --branch "$PM_BRANCH")" >> "$GITHUB_OUTPUT"
           echo "PM_RELEASE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Prepare infrastructure
+        if: needs.plan.outputs.has_env_infra == 'true'
         run: pm infra setup --env "$PM_ENV" --branch "$PM_BRANCH"
       - name: Migrate existing environment
-        if: steps.infrastructure.outputs.exists == 'true'
+        if: needs.plan.outputs.has_env_infra == 'true' && steps.infrastructure.outputs.exists == 'true'
         run: pm migrate --env "$PM_ENV" --branch "$PM_BRANCH"
       - name: Preview infrastructure
+        if: needs.plan.outputs.has_env_infra == 'true'
         run: pm infra plan --env "$PM_ENV" --branch "$PM_BRANCH"
       - name: Apply infrastructure
+        if: needs.plan.outputs.has_env_infra == 'true'
         run: pm infra apply --env "$PM_ENV" --branch "$PM_BRANCH" --yes
       - name: Migrate new environment
-        if: steps.infrastructure.outputs.exists != 'true'
+        if: needs.plan.outputs.has_env_infra == 'true' && steps.infrastructure.outputs.exists != 'true'
         run: pm migrate --env "$PM_ENV" --branch "$PM_BRANCH"
       - name: Deploy applications and check health
+        if: needs.plan.outputs.has_env_infra == 'true'
         run: pm deploy --env "$PM_ENV" --branch "$PM_BRANCH"

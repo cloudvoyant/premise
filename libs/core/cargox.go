@@ -21,6 +21,7 @@ var cargoPackageVersionPattern = regexp.MustCompile(`^(\s*version\s*=\s*)(?:"[^"
 type CargoPackage struct {
 	Name                        string
 	Version                     string
+	Binaries                    []string
 	PublishCratesIO             bool
 	PublishRegistries           []string
 	PathDependencies            []string
@@ -44,6 +45,9 @@ func ReadCargoPackage(path string) (pkg CargoPackage, found bool, err error) {
 			Version any    `toml:"version"`
 			Publish any    `toml:"publish"`
 		} `toml:"package"`
+		Bin []struct {
+			Name string `toml:"name"`
+		} `toml:"bin"`
 		Dependencies      map[string]any `toml:"dependencies"`
 		BuildDependencies map[string]any `toml:"build-dependencies"`
 	}
@@ -83,10 +87,17 @@ func ReadCargoPackage(path string) (pkg CargoPackage, found bool, err error) {
 	default:
 		return CargoPackage{}, false, fmt.Errorf("Cargo manifest %s has invalid [package] publish value", path)
 	}
+	var binaries []string
+	for _, bin := range manifest.Bin {
+		if name := strings.TrimSpace(bin.Name); name != "" && !slices.Contains(binaries, name) {
+			binaries = append(binaries, name)
+		}
+	}
 	pathDeps, unversionedPathDeps := collectCargoPathDependencies(manifest.Dependencies, manifest.BuildDependencies)
 	return CargoPackage{
 		Name:                        manifest.Package.Name,
 		Version:                     version,
+		Binaries:                    binaries,
 		PublishCratesIO:             publishCratesIO,
 		PublishRegistries:           publishRegistries,
 		PathDependencies:            pathDeps,

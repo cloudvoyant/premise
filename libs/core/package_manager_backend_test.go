@@ -17,6 +17,8 @@ type testPackageManager struct {
 	ecosystem          string
 	builds             string
 	buildErr           error
+	metadata           func(string, Template) (PackageMetadata, bool, error)
+	staticDefaults     func(string, string) (StaticAnalysisDefaults, bool, error)
 	publish            func(context.Context, string, string, string, io.Writer, io.Writer) error
 	workspace          func(context.Context, string, io.Writer, io.Writer) (string, bool, error)
 	preflight          func(context.Context, string, string, string) error
@@ -113,6 +115,66 @@ func TestPackageManagerPublication(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("when schema 0.3 omits package_managers for a workspace with publishable packages", func(t *testing.T) {
+		root := t.TempDir()
+		manifest := NewManifest("auto-discovered")
+		manifest.Workspace.SchemaVersion = SchemaVersion
+		manifest.Workspace.PackageManagers = nil
+		manifest.Workspace.Projects = []Project{{Name: "cli", Path: "apps/cli"}}
+		provider := testPackageManager{
+			id:        "bun",
+			ecosystem: "npm",
+			publish:   func(context.Context, string, string, string, io.Writer, io.Writer) error { return nil },
+			metadata: func(_ string, target Template) (PackageMetadata, bool, error) {
+				if target.Name == "cli" {
+					return PackageMetadata{Name: "@acme/cli", Publishable: true, Public: true, Registry: "https://registry.npmjs.org"}, true, nil
+				}
+				return PackageMetadata{}, false, nil
+			},
+		}
+		useTestPackageManagers(t, provider)
+
+		plugins, err := resolvePackageManagers(root, manifest)
+		hasRelease, hasPackages := findPublicationDestinations(root, manifest, false)
+
+		t.Run("it auto-discovers the matching backend and marks packages publishable", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("resolvePackageManagers() error = %v", err)
+			}
+			if len(plugins) != 1 || plugins[0].ID() != "bun" {
+				t.Fatalf("resolvePackageManagers() = %v, want [bun]", plugins)
+			}
+			if !hasRelease || !hasPackages {
+				t.Fatalf("findPublicationDestinations() = (%v, %v), want (true, true)", hasRelease, hasPackages)
+			}
+		})
+	})
+
+	t.Run("when schema 0.2 omits package_managers", func(t *testing.T) {
+		root := t.TempDir()
+		manifest := NewManifest("legacy-empty")
+		manifest.Workspace.SchemaVersion = LegacySchemaVersion
+		manifest.Workspace.PackageManagers = nil
+		manifest.Workspace.Projects = []Project{{Name: "cli", Path: "apps/cli"}}
+		provider := testPackageManager{
+			id:        "bun",
+			ecosystem: "npm",
+			publish:   func(context.Context, string, string, string, io.Writer, io.Writer) error { return nil },
+			metadata: func(_ string, _ Template) (PackageMetadata, bool, error) {
+				return PackageMetadata{Name: "@acme/cli", Publishable: true}, true, nil
+			},
+		}
+		useTestPackageManagers(t, provider)
+
+		plugins, err := resolvePackageManagers(root, manifest)
+
+		t.Run("it preserves explicit legacy selection and returns no backends", func(t *testing.T) {
+			if err != nil || len(plugins) != 0 {
+				t.Fatalf("resolvePackageManagers() = (%v, %v), want empty", plugins, err)
+			}
+		})
+	})
 }
 
 // Private helpers ------------------------------------------------------------
@@ -153,7 +215,10 @@ func (p testPackageManager) Ecosystem() string {
 	}
 	return p.id
 }
-func (p testPackageManager) GetPackageMetadata(_ string, _ Template) (PackageMetadata, bool, error) {
+func (p testPackageManager) GetPackageMetadata(root string, target Template) (PackageMetadata, bool, error) {
+	if p.metadata != nil {
+		return p.metadata(root, target)
+	}
 	return PackageMetadata{}, false, nil
 }
 func (p testPackageManager) ValidatePackage(_ string, _ Template) error { return nil }
@@ -184,6 +249,9 @@ func (p testPackageManager) CreateGoReleaserConfig(_ string, _ Config) (string, 
 }
 
 func (p testPackageManager) PublishesFromGitTag() bool { return p.repositoryPackages }
-func (p testPackageManager) StaticAnalysisDefaults(_, _ string) (StaticAnalysisDefaults, bool, error) {
+func (p testPackageManager) StaticAnalysisDefaults(root, projectPath string) (StaticAnalysisDefaults, bool, error) {
+	if p.staticDefaults != nil {
+		return p.staticDefaults(root, projectPath)
+	}
 	return StaticAnalysisDefaults{}, false, nil
 }

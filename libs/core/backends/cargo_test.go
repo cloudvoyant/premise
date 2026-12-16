@@ -987,6 +987,39 @@ func TestCargoReleaseConfiguration(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("when a Cargo app renames its binary via [[bin]] and another uses native release_platforms", func(t *testing.T) {
+		root := t.TempDir()
+		writePackageFixtureFile(t, root, "Cargo.toml", "[workspace]\nmembers = [\"apps/agent-cli\", \"apps/native-cli\"]\nresolver = \"2\"\n")
+		writePackageFixtureFile(t, root, "apps/agent-cli/Cargo.toml", "[package]\nname = \"agent-cli\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"agent\"\npath = \"src/main.rs\"\n")
+		writePackageFixtureFile(t, root, "apps/native-cli/Cargo.toml", "[package]\nname = \"native-cli\"\nversion = \"0.1.0\"\n")
+		manifest := core.NewManifest("cargo-apps")
+		manifest.Workspace.PackageManagers = []string{"cargo"}
+		manifest.Workspace.Projects = []core.Project{
+			{Name: "agent-cli", Path: "apps/agent-cli"},
+			{
+				Name: "native-cli",
+				Path: "apps/native-cli",
+				CI: core.PlatformDeclaration{
+					ReleasePlatforms: []string{"linux", "macos", "windows"},
+				},
+			},
+		}
+
+		fragment, err := (Cargo{}).CreateGoReleaserConfig(root, manifest)
+
+		t.Run("it emits the [[bin]] binary name and skips apps with native release_platforms", func(t *testing.T) {
+			if err != nil {
+				t.Fatalf("CreateGoReleaserConfig() error = %v", err)
+			}
+			if !strings.Contains(fragment, "id: agent-cli") || !strings.Contains(fragment, "binary: agent\n") || !strings.Contains(fragment, "-p=agent-cli") {
+				t.Fatalf("unexpected Cargo release config:\n%s", fragment)
+			}
+			if strings.Contains(fragment, "native-cli") {
+				t.Fatalf("native release_platforms app should be skipped:\n%s", fragment)
+			}
+		})
+	})
 }
 
 func TestCargoStaticAnalysisDefaults(t *testing.T) {

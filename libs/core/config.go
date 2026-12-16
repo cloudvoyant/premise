@@ -139,6 +139,7 @@ type InfraBackend struct {
 // InfraEnvironment holds explicit, non-secret configuration for an environment.
 type InfraEnvironment struct {
 	Backend string            `yaml:"backend,omitempty"`
+	Stack   string            `yaml:"stack,omitempty"`
 	Config  map[string]string `yaml:"config,omitempty"`
 }
 
@@ -1313,6 +1314,14 @@ func validateInfrastructure(manifest Config, hasDiskInfra bool) error {
 		for name, env := range infra.Environments {
 			if name != "dev" && name != "stage" && name != "prod" && name != "preview" && name != "shared" {
 				return fmt.Errorf("unsupported environment %q", name)
+			}
+			if env.Stack != "" {
+				if name == "preview" {
+					return fmt.Errorf("environment preview cannot override stack name")
+				}
+				if err := ValidateProjectName(env.Stack); err != nil {
+					return fmt.Errorf("environment %s stack: %w", name, err)
+				}
 			}
 			if env.Backend != "" {
 				if isDirectBackendURL(env.Backend) {

@@ -3,7 +3,9 @@
  * @module-tag cli
  * @module-tag release
  */
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { chmod, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HttpCassetteProxy } from "../../libs/testutils/cassette-proxy.js";
@@ -753,6 +755,162 @@ describe("premise release", { tags: ["e2e", "cli", "release"] }, () => {
         });
       },
     );
+
+    describe(
+      "When a schema 0.3 Cargo workspace omits package_managers with [[bin]] and native release_platforms",
+      { tags: ["cargo", "replay"] },
+      () => {
+        const suite = useSuiteHarness("release_cargo_bin_and_autodiscovery", import.meta.filename);
+        let planOutput = "";
+        let goreleaserConfig = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/cargo-bin-release"), h.workspace);
+          await h.initGit("feat: add cargo apps and lib", "v1.0.0");
+
+          planOutput = (await h.pm(["ci", "plan", "--flow", "on-merge", "--ci-output"])).stdout;
+
+          const shimBin = join(h.outputDir, "release-shim-bin");
+          const capturedConfig = join(h.outputDir, "captured-goreleaser.yaml");
+          await mkdir(shimBin, { recursive: true });
+          const miseShim = join(shimBin, "mise");
+          await writeFile(
+            miseShim,
+            `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  *"-- env -0") /usr/bin/env -0 ;;
+  *) exit 0 ;;
+esac
+`,
+          );
+          await chmod(miseShim, 0o755);
+          const goreleaserShim = join(shimBin, "goreleaser");
+          await writeFile(
+            goreleaserShim,
+            `#!/usr/bin/env bash
+set -euo pipefail
+cfg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config=*) cfg="\${1#--config=}"; shift ;;
+    --config|-f) cfg="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [[ -n "$cfg" && -f "$cfg" ]]; then
+  cp "$cfg" "${capturedConfig}"
+fi
+exit 0
+`,
+          );
+          await chmod(goreleaserShim, 0o755);
+          const cargoShim = join(shimBin, "cargo");
+          await writeFile(cargoShim, "#!/usr/bin/env bash\nexit 0\n");
+          await chmod(cargoShim, 0o755);
+
+          await h.pm(["release", "--build"], {
+            env: { PATH: `${shimBin}:${process.env.PATH ?? ""}` },
+          });
+          goreleaserConfig = await readFile(capturedConfig, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should auto-discover Cargo publication targets without workspace.package_managers", () => {
+          expect(planOutput).toContain("has_publishable_packages=true\n");
+          expect(planOutput).toContain("has_github_release=true\n");
+        });
+
+        it("It should emit the [[bin]] binary name and skip apps with native release_platforms", () => {
+          expect(goreleaserConfig).toContain("id: agent-cli");
+          expect(goreleaserConfig).toContain("binary: agent");
+          expect(goreleaserConfig).toContain("-p=agent-cli");
+          expect(goreleaserConfig).not.toContain("native-cli");
+        });
+      },
+    );
+  });
+
+  describe("Given the Premise installer script and composite action", { tags: ["replay"] }, () => {
+    describe("When resolving the latest release with PREMISE_GITHUB_TOKEN", () => {
+      const suite = useSuiteHarness("release_install_script_auth", import.meta.filename);
+      let capturedAuthHeader = "";
+      let capturedApiVersion = "";
+      let installedOutput = "";
+      let actionScripts: Record<string, string> = {};
+
+      beforeAll(async () => {
+        const h = suite();
+        const stageDir = join(h.outputDir, "installer-stage");
+        const installDir = join(h.outputDir, "installed-bin");
+        await mkdir(stageDir, { recursive: true });
+        await writeFile(join(stageDir, "premise"), "#!/usr/bin/env bash\necho installed-ok\n");
+        await chmod(join(stageDir, "premise"), 0o755);
+
+        const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+        const osName = process.platform === "darwin" ? "macos" : "linux";
+        const assetName = `premise-v0.99.0-${arch}-${osName}.tar.gz`;
+        const archivePath = join(stageDir, assetName);
+        await h.run("tar", ["-czf", archivePath, "-C", stageDir, "premise"], {
+          expectSuccess: true,
+        });
+        const archiveBytes = await readFile(archivePath);
+
+        const server = createServer((req, res) => {
+          if (req.url === "/releases/latest") {
+            capturedAuthHeader = String(req.headers.authorization ?? "");
+            capturedApiVersion = String(req.headers["x-github-api-version"] ?? "");
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ tag_name: "v0.99.0" }));
+            return;
+          }
+          if (req.url === `/download/v0.99.0/${assetName}`) {
+            res.writeHead(200, { "content-type": "application/gzip" });
+            res.end(archiveBytes);
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+        const port = (server.address() as AddressInfo).port;
+
+        try {
+          await h.run("bash", [join(REPO_ROOT, "install.sh")], {
+            expectSuccess: true,
+            env: {
+              GITHUB_TOKEN: "",
+              GH_TOKEN: "",
+              PREMISE_GITHUB_TOKEN: "test-scoped-token",
+              PREMISE_RELEASE_API_URL: `http://127.0.0.1:${port}/releases/latest`,
+              PREMISE_DOWNLOAD_BASE_URL: `http://127.0.0.1:${port}/download`,
+              INSTALL_DIR: installDir,
+            },
+          });
+          installedOutput = (
+            await h.run(join(installDir, "pm"), [], { expectSuccess: true })
+          ).stdout.trim();
+        } finally {
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+
+        actionScripts = await loadActionScripts();
+        await h.writeManifest();
+      });
+
+      it("It should authenticate /releases/latest with Bearer PREMISE_GITHUB_TOKEN and install pm", () => {
+        expect(capturedAuthHeader).toBe("Bearer test-scoped-token");
+        expect(capturedApiVersion).toBe("2022-11-28");
+        expect(installedOutput).toBe("installed-ok");
+      });
+
+      it("It should prepare unzip on Windows and fall back to building pm.exe in pre-built mode", () => {
+        expect(actionScripts["Ensure unzip on Windows"]).toContain("choco install unzip");
+        expect(actionScripts["Install premise"]).toContain("MISE_NO_CONFIG=1 MISE_AUTO_INSTALL=1");
+        expect(actionScripts["Install premise"]).toContain('PREMISE_GITHUB_TOKEN="$INSTALL_TOKEN"');
+      });
+    });
   });
 });
 

@@ -152,6 +152,19 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Ensure unzip on Windows
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -d "/c/Program Files/Git/usr/bin" ]]; then
+          echo 'C:\Program Files\Git\usr\bin' >> "$GITHUB_PATH"
+          export PATH="/c/Program Files/Git/usr/bin:$PATH"
+        fi
+        if ! command -v unzip >/dev/null 2>&1; then
+          choco install unzip -y --no-progress
+        fi
+
     - name: Setup mise
       uses: jdx/mise-action@v4
       env:
@@ -217,32 +230,40 @@ runs:
         ACTION_REF: ${{ github.action_ref }}
         INSTALL_DIR: ${{ runner.temp }}/premise-bin
         ACTION_PATH: ${{ github.action_path }}
+        INSTALL_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
+        build_premise() {
+          mkdir -p "$INSTALL_DIR"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            (
+              cd "$ACTION_PATH"
+              MISE_NO_CONFIG=1 MISE_AUTO_INSTALL=1 mise exec go@1.25 -- go build -o "$INSTALL_DIR/pm.exe" ./apps/premise
+            )
+          else
+            (
+              cd "$ACTION_PATH"
+              MISE_NO_CONFIG=1 MISE_AUTO_INSTALL=1 mise exec go@1.25 -- go build -o "$INSTALL_DIR/premise" ./apps/premise
+            )
+            ln -sf premise "$INSTALL_DIR/pm"
+          fi
+          echo "${{ runner.temp }}/premise-bin" >> "$GITHUB_PATH"
+        }
         case "$MODE" in
           pre-built)
-            if [[ -z "$VERSION" && "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-              VERSION="$ACTION_REF"
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
+              build_premise
+            else
+              if [[ -z "$VERSION" && "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+                VERSION="$ACTION_REF"
+              fi
+              mkdir -p "$INSTALL_DIR"
+              PREMISE_GITHUB_TOKEN="$INSTALL_TOKEN" bash "$ACTION_PATH/install.sh"
+              echo "${{ runner.temp }}/premise-bin" >> "$GITHUB_PATH"
             fi
-            mkdir -p "$INSTALL_DIR"
-            bash "$ACTION_PATH/install.sh"
-            echo "${{ runner.temp }}/premise-bin" >> "$GITHUB_PATH"
             ;;
           build)
-            mkdir -p "$INSTALL_DIR"
-            if [[ "$RUNNER_OS" == "Windows" ]]; then
-              (
-                cd "$ACTION_PATH"
-                mise exec -- go build -o "$INSTALL_DIR/pm.exe" ./apps/premise
-              )
-            else
-              (
-                cd "$ACTION_PATH"
-                mise exec -- go build -o "$INSTALL_DIR/premise" ./apps/premise
-              )
-              ln -sf premise "$INSTALL_DIR/pm"
-            fi
-            echo "${{ runner.temp }}/premise-bin" >> "$GITHUB_PATH"
+            build_premise
             ;;
           skip)
             if ! command -v pm >/dev/null 2>&1; then

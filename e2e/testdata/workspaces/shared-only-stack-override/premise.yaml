@@ -1,0 +1,9 @@
+workspace:
+  name: platform-shared
+  schema-version: "0.3"
+  infra:
+    shared_directory: infra/platform
+    backend: gs://premise-pulumi-backend
+    environments:
+      shared:
+        stack: platform

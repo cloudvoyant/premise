@@ -36,6 +36,10 @@ func (Go) StaticAnalysisDefaults(root, projectPath string) (core.StaticAnalysisD
 	if !anyFileExists(dir, root, ".golangci.yml", ".golangci.yaml") {
 		fallback[".golangci.yml"] = "version: \"2\"\nlinters:\n  default: standard\n"
 	}
+	cycloOver := strings.TrimSpace(os.Getenv("PM_CYCLO_OVER"))
+	if cycloOver == "" {
+		cycloOver = "15"
+	}
 	return core.StaticAnalysisDefaults{
 		Tools: map[string]string{
 			"golangci-lint": "2.15.0",
@@ -47,7 +51,7 @@ func (Go) StaticAnalysisDefaults(root, projectPath string) (core.StaticAnalysisD
 			"format:check": "golangci-lint fmt --diff",
 			"lint":         "golangci-lint run ./...",
 			"lint:fix":     "golangci-lint run --fix ./...",
-			"cyclo":        `gocyclo -over "${PM_CYCLO_OVER:-15}" -ignore '_test\.go$' .`,
+			"cyclo":        fmt.Sprintf("gocyclo -over %s -ignore '_test\\.go$' .", cycloOver),
 		},
 	}, true, nil
 }

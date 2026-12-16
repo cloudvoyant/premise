@@ -45,7 +45,7 @@ workspace:
 | `name` | `string` | Required | Workspace identifier used in Pulumi stack names and convention state buckets. |
 | `schema-version` | `string` | Required | `"0.3"` (recommended) or `"0.2"` (legacy explicit mode). |
 | `kind` | `string` | `"monorepo"` | `monorepo` or `template-registry`. |
-| `package_managers` | `[]string` | `[]` | Ordered active backends (`go`, `bun`, `cargo`). Omit for source-only Git libraries. |
+| `package_managers` | `[]string` | Auto-discovered (`0.3`) / `[]` (`0.2`) | Ordered active backends (`go`, `bun`, `cargo`). In schema `0.3`, omitted values auto-discover active backends from workspace targets; omit for source-only Git libraries. |
 | `providers` | `Providers` | Inferred | Override `ci`, `tools`, `tasks`, `versioning`, or legacy `infra`. |
 | `projects` | `[]Project` | Auto-discovered | Project overrides or template provenance (required in explicit `0.2` manifests). |
 | `infra` | `Infrastructure` | Auto-detected | Pulumi directories, cloud auth providers, state backends, and per-environment config. |
@@ -101,6 +101,8 @@ workspace:
     backend: gs://my-org-premise-my-product
     providers: [gcp]
     environments:
+      shared:
+        stack: platform
       dev:
         config:
           gcp:project: my-gcp-project
@@ -113,7 +115,7 @@ workspace:
 | `providers` | `[]string` | Inferred | Explicit cloud auth adapters (`gcp`), unioned with inferred `gs://` providers. |
 | `backend` | `string` | Global / env | Direct backend URL (`gs://`, `s3://`, `azblob://`, `file:///`) or legacy named backend. |
 | `backends.<name>` | `InfraBackend` | None | Legacy `0.2` named backend with `url` (`string`) and `allow_local` (`bool`, required for `file://`). |
-| `environments.<env>` | `InfraEnvironment` | None | Per-environment `backend` override and non-secret Pulumi `config` (`map[string]string`). |
+| `environments.<env>` | `InfraEnvironment` | None | Per-environment `backend` override, optional non-preview `stack` name override (rejected on `preview`), and non-secret Pulumi `config` (`map[string]string`). |
 
 ### `workspace.deployment`
 

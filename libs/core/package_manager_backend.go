@@ -328,3 +328,46 @@ func packageManagersForConfig(manifest Config) ([]PackageManagerBackend, error) 
 	}
 	return plugins, nil
 }
+
+func resolvePackageManagers(root string, manifest Config) ([]PackageManagerBackend, error) {
+	if len(manifest.Workspace.PackageManagers) > 0 || manifest.Workspace.SchemaVersion == LegacySchemaVersion {
+		return packageManagersForConfig(manifest)
+	}
+	packageManagerRegistry.RLock()
+	registered := append([]PackageManagerBackend(nil), packageManagerRegistry.plugins...)
+	packageManagerRegistry.RUnlock()
+
+	targets := manifest.PublicationTargets()
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	plugins := make([]PackageManagerBackend, 0, len(registered))
+	ecosystems := make(map[string]string, len(registered))
+	for _, plugin := range registered {
+		if !backendMatchesTargets(root, plugin, targets) {
+			continue
+		}
+		ecosystem := plugin.Ecosystem()
+		if ecosystem == "" {
+			continue
+		}
+		if _, exists := ecosystems[ecosystem]; exists {
+			continue
+		}
+		ecosystems[ecosystem] = plugin.ID()
+		plugins = append(plugins, plugin)
+	}
+	return plugins, nil
+}
+
+func backendMatchesTargets(root string, plugin PackageManagerBackend, targets []Template) bool {
+	for _, target := range targets {
+		if _, found, err := plugin.GetPackageMetadata(root, target); err == nil && found {
+			return true
+		}
+		if _, ok, err := plugin.StaticAnalysisDefaults(root, target.Path); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}

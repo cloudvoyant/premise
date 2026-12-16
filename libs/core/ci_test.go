@@ -517,7 +517,7 @@ func TestPlanCIScheduleUsesOneMatrixForAllProjects(t *testing.T) {
 	if plan.Matrix[0].Project != "lib" || plan.Matrix[0].Platform != "linux" || plan.Matrix[0].Native {
 		t.Fatalf("single-platform project omitted from matrix: %#v", plan.Matrix[0])
 	}
-	if plan.Matrix[2].Runner != "macos-14" || plan.Matrix[3].Runner != "windows-2022" {
+	if plan.Matrix[2].Runner != "macos-latest" || plan.Matrix[3].Runner != "windows-2022" {
 		t.Fatalf("wrong runner images: %#v", plan.Matrix)
 	}
 }
@@ -527,7 +527,7 @@ func TestPlanCIScheduleSingleRunnerAndNoNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Mode != "single" || plan.Runner != "macos-14" || plan.HasNative || len(plan.Matrix) != 0 {
+	if plan.Mode != "single" || plan.Runner != "macos-latest" || plan.HasNative || len(plan.Matrix) != 0 {
 		t.Fatalf("single schedule = %#v", plan)
 	}
 	if _, err := planProjectSchedule(nil); err == nil {

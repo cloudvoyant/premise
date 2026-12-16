@@ -488,6 +488,7 @@ type cargoTemplatePackage struct {
 	Template                    core.Template
 	Directory                   string
 	Name                        string
+	BinaryName                  string
 	Registry                    string
 	RegistryPublish             bool
 	PathDependencies            []string
@@ -514,10 +515,15 @@ func inspectCargoTemplatePackage(root string, template core.Template) (cargoTemp
 	if err != nil {
 		return cargoTemplatePackage{}, false, err
 	}
+	binaryName := metadata.Name
+	if len(pkg.Binaries) > 0 {
+		binaryName = pkg.Binaries[0]
+	}
 	return cargoTemplatePackage{
 		Template:                    template,
 		Directory:                   metadata.Path,
 		Name:                        metadata.Name,
+		BinaryName:                  binaryName,
 		Registry:                    metadata.Registry,
 		RegistryPublish:             metadata.Publishable,
 		PathDependencies:            pkg.PathDependencies,
@@ -526,9 +532,12 @@ func inspectCargoTemplatePackage(root string, template core.Template) (cargoTemp
 }
 
 func cargoApplicationReleaseConfig(root string, manifest core.Config) (string, error) {
-	applications := []string{}
+	applications := []cargoTemplatePackage{}
 	for _, template := range manifest.PublicationTargets() {
 		if template.Kind != "app" {
+			continue
+		}
+		if len(template.CI.ReleasePlatforms) > 0 {
 			continue
 		}
 		pkg, found, err := inspectCargoTemplatePackage(root, template)
@@ -544,7 +553,7 @@ func cargoApplicationReleaseConfig(root string, manifest core.Config) (string, e
 			return "", fmt.Errorf("inspect Tauri config for template %q: %w", template.Name, err)
 		}
 		if !isTauri {
-			applications = append(applications, pkg.Name)
+			applications = append(applications, pkg)
 		}
 	}
 	if len(applications) == 0 {
@@ -566,7 +575,7 @@ func cargoApplicationReleaseConfig(root string, manifest core.Config) (string, e
       - --release
       - -p=%s
 
-`, application, application, application)
+`, application.Name, application.BinaryName, application.Name)
 	}
 	builder.WriteString("archives:\n")
 	for _, application := range applications {
@@ -577,7 +586,7 @@ func cargoApplicationReleaseConfig(root string, manifest core.Config) (string, e
       - tar.gz
     name_template: "{{ .Binary }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
 
-`, application, application)
+`, application.Name, application.Name)
 	}
 	return builder.String(), nil
 }
