@@ -13,9 +13,11 @@ Each project under `apps/<name>` or `libs/<name>` can define its own `mise.toml`
 
 | Backend | Default `format:check` | Default `lint` | Default `cyclo` |
 | --- | --- | --- | --- |
-| Go (`go`) | `golangci-lint fmt --diff` | `golangci-lint run ./...` | `gocyclo -over "${PM_CYCLO_OVER:-15}" -ignore '_test\.go$' .` |
+| Go (`go`) | `golangci-lint fmt --diff` | `golangci-lint run ./...` | `gocyclo -over <PM_CYCLO_OVER | 15> -ignore '_test\.go$' .` |
 | Bun / TS (`bun`) | `oxfmt --check .` | `oxlint .` (+ `bun x tsc --noEmit` when `tsconfig.json` exists) | `oxlint --deny complexity .` |
 | Cargo / Rust (`cargo`) | `cargo fmt -p <pkg> -- --check` | `cargo clippy -p <pkg> --all-targets -- -D warnings` | `cargo clippy -p <pkg> --all-targets -- -D clippy::cognitive_complexity` |
+
+Backend fallbacks skip tools already declared in root or project `mise.toml` (so pinned Rust, Go, or JS toolchains are never overridden by defaults) and execute commands directly as argv stages without POSIX `sh -c` for cross-platform Windows compatibility. If a pinned Rust toolchain is missing `clippy` or `rustfmt`, Premise installs that component onto the active toolchain via `rustup component add` and retries once.
 
 To override a default or support another language, define the task in the project `mise.toml`:
 

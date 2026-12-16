@@ -1,0 +1,13 @@
+workspace:
+  name: cargo-bin-release
+  schema-version: "0.3"
+  projects:
+    - name: agent-cli
+      path: apps/agent-cli
+    - name: native-cli
+      path: apps/native-cli
+      ci:
+        check_platforms: [linux, macos, windows]
+        release_platforms: [linux, macos, windows]
+    - name: pub-lib
+      path: libs/pub-lib

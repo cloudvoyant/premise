@@ -3,7 +3,7 @@
  * @module-tag cli
  * @module-tag on-commit
  */
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -364,6 +364,8 @@ describe("premise on-commit", { tags: ["e2e", "cli", "ci", "on-commit"] }, () =>
         expect(planOutput).toContain("native=true\n");
         expect(planOutput).toContain('"platform":"linux"');
         expect(planOutput).toContain('"platform":"macos"');
+        expect(planOutput).toContain('"runner":"macos-latest"');
+        expect(planOutput).not.toContain('"runner":"macos-14"');
         expect(planOutput).toContain('"platform":"windows"');
       });
 
@@ -430,6 +432,129 @@ describe("premise on-commit", { tags: ["e2e", "cli", "ci", "on-commit"] }, () =>
 
         it("It should prefer the project cyclo override over backend defaults", () => {
           expect(cycloEvents.trim()).toBe("cyclo:override");
+        });
+      });
+    },
+  );
+
+  describe(
+    "Given a Cargo workspace pinning rust in mise.toml without a cyclo task",
+    { tags: ["replay"] },
+    () => {
+      describe("When running pm run agent:cyclo", () => {
+        const suite = useSuiteHarness("on_commit_cargo_pinned_cyclo", import.meta.filename);
+        let miseCalls = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(join(TESTDATA_ROOT, "workspaces/cargo-pinned-cyclo"), h.workspace);
+          const shimBin = join(h.outputDir, "mise-shim-bin");
+          const captureLog = join(h.outputDir, "mise-calls.log");
+          const clippyState = join(h.outputDir, "clippy-installed");
+          await mkdir(shimBin, { recursive: true });
+          const miseShim = join(shimBin, "mise");
+          await writeFile(
+            miseShim,
+            `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "${captureLog}"
+if [[ "\${1:-}" == "task" && "\${2:-}" == "info" && "\${3:-}" == "cyclo" ]]; then
+  echo "Task not found: cyclo" >&2
+  exit 1
+fi
+if [[ "$*" == *"rustup component add clippy"* ]]; then
+  touch "${clippyState}"
+  exit 0
+fi
+if [[ "$*" == *"cargo clippy"* && ! -f "${clippyState}" ]]; then
+  echo "error: 'cargo-clippy' is not installed for the toolchain" >&2
+  exit 1
+fi
+exit 0
+`,
+          );
+          await chmod(miseShim, 0o755);
+
+          await h.pm(["run", "agent:cyclo"], {
+            env: { PATH: `${shimBin}:${process.env.PATH ?? ""}` },
+          });
+          miseCalls = await readFile(captureLog, "utf8");
+          await h.writeManifest();
+        });
+
+        it("It should omit rust@stable and run cargo clippy directly without sh", () => {
+          expect(miseCalls).toContain(
+            "exec -- cargo clippy -p agent --all-targets -- -D clippy::cognitive_complexity",
+          );
+          expect(miseCalls).not.toContain("rust@stable");
+          expect(miseCalls).not.toContain("sh -c");
+        });
+
+        it("It should auto-install missing clippy on the pinned toolchain and retry", () => {
+          expect(miseCalls).toContain("exec -- cargo clippy --version");
+          expect(miseCalls).toContain("exec -- rustup component add clippy");
+          const clippyRuns = miseCalls
+            .split("\n")
+            .filter((line) => line.includes("cargo clippy -p agent"));
+          expect(clippyRuns.length).toBe(2);
+        });
+      });
+    },
+  );
+
+  describe(
+    "Given a shared-only infrastructure workspace with a custom stack name",
+    { tags: ["replay"] },
+    () => {
+      describe("When planning and running root on-commit hooks", () => {
+        const suite = useSuiteHarness("on_commit_shared_only_mode_none", import.meta.filename);
+        let planOutput = "";
+        let rootHookEvents = "";
+        let onCommitWorkflow = "";
+        let onMergeWorkflow = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(
+            join(TESTDATA_ROOT, "workspaces/shared-only-stack-override"),
+            h.workspace,
+          );
+          await h.initGit("chore: initial shared-only platform", "v1.0.0");
+          const eventsFile = join(h.outputDir, "root-hook-events.log");
+
+          planOutput = (await h.pm(["ci", "plan", "--flow", "on-commit", "--ci-output"])).stdout;
+          await h.pm(["ci", "flow", "on-commit", "--root-only", "--release", "none"], {
+            env: { PREMISE_TEST_EVENTS: eventsFile },
+          });
+          rootHookEvents = await readFile(eventsFile, "utf8");
+          onCommitWorkflow = await readFile(
+            join(REPO_ROOT, "apps/premise/assets/github-workflows/on-commit.yml"),
+            "utf8",
+          );
+          onMergeWorkflow = await readFile(
+            join(REPO_ROOT, "apps/premise/assets/github-workflows/on-merge.yml"),
+            "utf8",
+          );
+          await h.writeManifest();
+        });
+
+        it("It should emit mode=none with shared-only infrastructure flags", () => {
+          expect(planOutput).toContain("mode=none\n");
+          expect(planOutput).toContain("has_infra=true\n");
+          expect(planOutput).toContain("has_shared_infra=true\n");
+          expect(planOutput).toContain("has_env_infra=false\n");
+        });
+
+        it("It should execute the root on-commit hook and gate workflows for mode=none and read-only shared preview", () => {
+          expect(rootHookEvents.trim()).toBe("root:on-commit");
+          expect(onCommitWorkflow).toContain(
+            "steps.plan.outputs.mode == 'matrix' || steps.plan.outputs.mode == 'none'",
+          );
+          expect(onMergeWorkflow).toContain(
+            "steps.plan.outputs.mode == 'matrix' || steps.plan.outputs.mode == 'none'",
+          );
+          expect(onCommitWorkflow).toContain("Preview shared infrastructure");
+          expect(onCommitWorkflow).toContain("pm infra plan --env shared");
         });
       });
     },

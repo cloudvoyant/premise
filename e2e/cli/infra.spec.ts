@@ -3,7 +3,7 @@
  * @module-tag cli
  * @module-tag infra
  */
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -797,6 +797,79 @@ LOCAL_BUNDLE = { provider = "plain", value = "PREMISE_LOCAL_SECRET=local-fnox-su
       );
     });
   });
+
+  describe(
+    "Given a shared-only infrastructure workspace with a custom stack override",
+    { tags: ["replay"] },
+    () => {
+      describe("When planning shared infrastructure and validating preview stack overrides", () => {
+        const suite = useSuiteHarness("infra_shared_stack_override", import.meta.filename);
+        let pulumiCalls = "";
+        let previewOverrideFailure = "";
+
+        beforeAll(async () => {
+          const h = suite();
+          await copyScaffold(
+            join(TESTDATA_ROOT, "workspaces/shared-only-stack-override"),
+            h.workspace,
+          );
+          const shimBin = join(h.outputDir, "pulumi-shim-bin");
+          const captureLog = join(h.outputDir, "pulumi-calls.log");
+          await mkdir(shimBin, { recursive: true });
+          const pulumiShim = join(shimBin, "pulumi");
+          await writeFile(
+            pulumiShim,
+            `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "${captureLog}"
+exit 0
+`,
+          );
+          await chmod(pulumiShim, 0o755);
+
+          await h.pm(["infra", "setup", "--env", "shared"], {
+            env: { PATH: `${shimBin}:${process.env.PATH ?? ""}` },
+          });
+          await h.pm(["infra", "plan", "--env", "shared"], {
+            env: { PATH: `${shimBin}:${process.env.PATH ?? ""}` },
+          });
+          pulumiCalls = await readFile(captureLog, "utf8");
+
+          const manifest = await h.readFile("premise.yaml");
+          await h.writeFile(
+            "premise.yaml",
+            `${manifest.trimEnd()}\n      preview:\n        stack: custom-preview\n`,
+          );
+          const failed = await h.pmFail([
+            "infra",
+            "plan",
+            "--env",
+            "preview",
+            "--branch",
+            "feature/demo",
+          ]);
+          previewOverrideFailure = failed.combined;
+          await h.writeManifest();
+        });
+
+        it("It should select and preview the configured platform stack instead of shared", () => {
+          expect(pulumiCalls).toContain("login gs://premise-pulumi-backend --non-interactive");
+          expect(pulumiCalls).toContain("stack select platform --non-interactive --create");
+          expect(pulumiCalls).toContain(
+            "config set premise:stack platform --stack platform --non-interactive",
+          );
+          expect(pulumiCalls).toContain("preview --stack platform --non-interactive");
+          expect(pulumiCalls).not.toContain("--stack shared");
+        });
+
+        it("It should reject stack overrides on preview environments", () => {
+          expect(previewOverrideFailure).toContain(
+            "environment preview cannot override stack name",
+          );
+        });
+      });
+    },
+  );
 });
 
 // Private helpers ------------------------------------------------------------

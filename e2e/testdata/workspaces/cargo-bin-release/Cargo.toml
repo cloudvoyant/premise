@@ -1,0 +1,3 @@
+[workspace]
+members = ["apps/agent-cli", "apps/native-cli", "libs/pub-lib"]
+resolver = "2"

@@ -1,0 +1,2 @@
+[tasks.on-commit]
+run = 'printf "root:on-commit\n" >> "${PREMISE_TEST_EVENTS:?}"'
