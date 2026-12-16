@@ -1,3 +1,8 @@
+---
+title: Secrets and Configuration
+order: 5
+---
+
 # Managing secrets and application configuration
 
 Fnox configuration owns local secret references. A project Mise task combines those values with saved infrastructure outputs and writes the env files that local runs need.
@@ -81,9 +86,12 @@ eval "$(pm secrets pull --env dev --format shell)"
 
 Use `pm secrets push` to sync GitHub Actions secrets and variables at organization, repository, or environment scope through `gh` stdin without exposing values in command arguments:
 
-```sh
-pm secrets push --org cloudvoyant --visibility selected --repos difflab-io,platform --var GCP_WORKLOAD_IDENTITY_PROVIDER=projects/... --var GCP_SERVICE_ACCOUNT=deploy@...
-pm secrets push --repo cloudvoyant/difflab-io --from-fnox fnox.toml --profile ci --bundle --dry-run
+```console
+$ pm secrets push --org cloudvoyant --visibility selected --repos difflab-io,platform --var GCP_WORKLOAD_IDENTITY_PROVIDER=projects/... --var GCP_SERVICE_ACCOUNT=deploy@...
+
+$ pm secrets push --repo cloudvoyant/difflab-io --from-fnox fnox.toml --profile ci --bundle --dry-run
+Dry run for repo cloudvoyant/difflab-io:
+  secret PREMISE_CI_SECRETS=[REDACTED] (bundle keys: API_KEY, DATABASE_URL)
 ```
 
 In CI workflows, `pm infra auth --ci --env "$PM_ENV" --env-file "$GITHUB_ENV"` unpacks `PM_CI_VARS`, runs native authentication, resolves root `fnox.toml` (expanding dotenv bundles in memory), unpacks `PREMISE_CI_SECRETS`, masks every secret with `::add-mask::`, and exports values to `$GITHUB_ENV`. Locally, `pm infra` commands inject root `fnox.toml` secrets into memory without overwriting shell variables and redact values from terminal output.
@@ -108,4 +116,4 @@ Premise suppresses pull-task output because it can contain secret values. A task
 
 - [Secrets architecture](../architecture/secrets.md)
 - [fnox GCP Secret Manager](https://fnox.jdx.dev/providers/gcp-sm.html)
-- [Provider authentication](../providers/README.md)
+- [Provider authentication](../providers/index.md)

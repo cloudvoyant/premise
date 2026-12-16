@@ -1,36 +1,79 @@
-# E2E testing and testutils architecture
+---
+title: Test Utilities
+audience: private
+---
+
+# E2E Testing and Testutils Architecture
 
 ## Overview
 
 Premise CLI end-to-end specs live in `e2e/cli/*.spec.ts` and run through Vitest against the compiled `pm` binary. Reusable test orchestration, fixture builders, executable command shims, and HTTP/Git cassette replay live in `libs/testutils/`, while general-purpose TypeScript utilities and CLI/SDK extensions live in `libs/tsutils/`.
 
-Every test run copies real fixture workspaces from `e2e/testdata/` into `e2e/outputs/cli/<spec>/<test-slug>/workspace/`, logs every subprocess invocation to `cli.log`, and writes an inspectable `artifacts.json` manifest. Local outputs stay on disk after both passing and failing runs so humans and agents can inspect generated files and command output directly.
+Every test run copies real fixture workspaces from `e2e/testdata/` into `e2e/outputs/cli/<spec>/<test-slug>/workspace/`, logs every subprocess call to `cli.log`, and writes an inspectable `artifacts.json` manifest. Outputs remain on disk after passing and failing runs for direct inspection.
 
-## Architecture
+## Usage
+
+Run offline replay tests (default in CI) or live provider tests:
+
+```sh
+mise run test:e2e                       # replay mode (offline, shims + cassettes)
+PREMISE_E2E_MODE=live mise run test:e2e # live GCP + GitHub fixture runs
+```
+
+Inside a spec, nest `Given ...`, `When ...`, and `It ...` blocks with `useSuiteHarness` so expensive CLI actions run once per scenario:
+
+```ts
+describe("Given a minimal 0.3 workspace", () => {
+  describe("When planning on-commit CI", () => {
+    const suite = useSuiteHarness("ci-plan-minimal");
+    beforeAll(async () => {
+      await suite.pm(["ci", "plan", "--flow", "on-commit", "--json"]);
+    });
+    it("It should emit single mode", () => { /* ... */ });
+  });
+});
+```
+
+## Design
+
+### Components and Responsibilities
 
 ```mermaid
 flowchart LR
-    Specs[e2e/cli/*.spec.ts] --> Harness[libs/testutils/premise-harness.ts]
-    Specs --> Fixtures[libs/testutils/fixtures.ts]
-    Specs --> Shims[libs/testutils/shims.ts]
-    Specs --> Cassette[libs/testutils/cassette.ts]
-    Harness --> Testdata[e2e/testdata/]
-    Harness --> Outputs[e2e/outputs/cli/]
-    Harness --> Process[libs/tsutils/process.ts]
-    Fixtures --> GCSX[libs/tsutils/gcsx.ts]
-    Specs --> GHX[libs/tsutils/ghx.ts]
-    Cassette --> Recordings[e2e/recordings/]
+    subgraph Clients["Module clients"]
+        Specs["e2e/cli/*.spec.ts (Vitest BDD specs)"]
+        CleanupCLI["mise run e2e:cleanup"]
+    end
+
+    subgraph Module["Test Utilities (libs/testutils/)"]
+        Harness["premise-harness.ts (isolated HOME/MISE/PULUMI)"]
+        Fixtures["fixtures.ts & shims.ts"]
+        Cassette["cassette.ts & cassette-proxy.ts"]
+        Mode["mode.ts & config.ts"]
+    end
+
+    subgraph Deps["Callees and core deps"]
+        TSUtils["libs/tsutils/ (process.ts · fs.ts · gcsx.ts · ghx.ts)"]
+        Bin["bin/premise (pm binary)"]
+        Data["e2e/testdata/ · e2e/recordings/ · e2e/outputs/cli/"]
+    end
+
+    Specs --> Harness
+    Specs --> Fixtures
+    Specs --> Cassette
+    CleanupCLI --> TSUtils
+    Harness --> TSUtils
+    Harness --> Bin
+    Harness --> Data
+    Fixtures --> TSUtils
+    Cassette --> Data
 ```
 
-### Execution modes
+- `mode.ts` resolves `PREMISE_E2E_MODE` to `replay` (offline shims and cassettes), `live` (real cloud fixtures without modifying recordings), or `record` (live run refreshing redacted cassettes).
+- `premise-harness.ts` copies fixtures into `e2e/outputs/cli/`, isolates environment variables, logs commands to `cli.log`, writes `artifacts.json`, and runs cleanup callbacks on `dispose()`.
+- `shims.ts` writes executable `0755` shims for replay-mode external boundaries (`gcloud`, `mise`, `goreleaser`, `pm`), while `cassette.ts` replays HTTP/Git traffic fail-closed.
 
-`libs/testutils/mode.ts` resolves `PREMISE_E2E_MODE` into one of three modes:
-
-- `replay` (default in CI): runs offline against real local fixtures, executable command shims, and recorded cassettes in `e2e/recordings/`. Live cloud tests skip automatically via `isLiveOrRecordMode()`.
-- `live`: runs against real providers (dedicated GCP project `cloudvoyant-premise` and private GitHub fixture repo) without modifying recordings.
-- `record`: runs live and refreshes redacted cassettes in `e2e/recordings/`.
-
-### Suite and test lifecycle
+### Data and Control Flow
 
 ```mermaid
 sequenceDiagram
@@ -38,6 +81,7 @@ sequenceDiagram
     participant Hook as useSuiteHarness / usePremiseHarness
     participant Harness as PremiseHarness
     participant Binary as bin/premise (pm)
+
     Spec->>Hook: Create harness in beforeAll or beforeEach
     Hook->>Harness: Copy fixture into e2e/outputs/cli/<spec>/<slug>/workspace
     Spec->>Harness: h.pm([...]) / h.git([...]) / h.run(...)
@@ -48,32 +92,39 @@ sequenceDiagram
     Hook->>Harness: dispose() runs remote cleanups unless PREMISE_E2E_KEEP_REMOTE
 ```
 
-Specs nest `Given ...`, `When ...`, and `It ...` blocks. Expensive CLI flows run once inside a `When ...` `beforeAll` hook backed by `useSuiteHarness`, and individual `it("It should ...")` cases assert independent outcomes against the captured state.
+### Interfaces and Contracts
 
-## `libs/testutils/` API
+```ts
+// libs/testutils/premise-harness.ts
+export class PremiseHarness {
+  pm(args: string[], options?: RunOptions): Promise<CommandResult>;
+  git(args: string[], options?: RunOptions): Promise<CommandResult>;
+  run(command: string, args?: string[], options?: RunOptions): Promise<CommandResult>;
+  writeManifest(): Promise<void>;
+  dispose(): Promise<void>;
+}
 
-| Module | Exports | Responsibility |
-| --- | --- | --- |
-| `premise-harness.ts` | `PremiseHarness`, `REPO_ROOT`, `TESTDATA_ROOT`, `OUTPUTS_ROOT`, `RECORDINGS_ROOT`, `resolvePremiseBinary` | Owns one isolated workspace, logs commands to `cli.log`, writes `artifacts.json`, and runs registered remote cleanup callbacks on `dispose()`. |
-| `fixtures.ts` | `usePremiseHarness`, `useSuiteHarness`, `copyScaffold`, `collectLocalFiles`, `setupGenericInfraWorkspace`, `configureLiveInfraWorkspace`, `createNativeRegistry`, `commitChange` | Vitest lifecycle hooks, fixture copying (excluding `.git`, `.pulumi`, `node_modules`, and stack files), local artifact hashing, and workspace builders. |
-| `shims.ts` | `installCommandShims`, `installPmShim`, `installGcloudOidcReplayShim`, `installSourceReleaseShims` | Writes executable `0755` shell shims under `outputDir` for replay-mode external CLI boundaries (`gcloud`, `mise`, `goreleaser`, `pm`). |
-| `cassette.ts` & `cassette-proxy.ts` | `Cassette`, `CassetteProxy` | Records and replays HTTP/Git traffic fail-closed with token redaction so replay runs make zero live network calls. |
-| `config.ts` | `suiteConfig` | Shared Vitest configuration (tag registry, timeouts, sequential execution, output exclusions) consumed by `e2e/cli/vitest.config.ts`. |
-| `mode.ts` | `e2eMode`, `isReplayMode`, `isLiveOrRecordMode`, `shouldKeepRemote` | Parses `PREMISE_E2E_MODE` and `PREMISE_E2E_KEEP_REMOTE`. |
-| `cleanup.ts` | CLI entry (`mise run e2e:cleanup`) | Cleans up retained remote GitHub and Pulumi/GCS resources listed in an `artifacts.json` manifest. |
+// libs/testutils/fixtures.ts & mode.ts
+export function useSuiteHarness(slug: string): PremiseHarness;
+export function usePremiseHarness(slug: string): PremiseHarness;
+export function e2eMode(): "replay" | "live" | "record";
+export function isReplayMode(): boolean;
+export function isLiveOrRecordMode(): boolean;
+```
 
-## `libs/tsutils/` boundary
+## Implementation
 
-General-purpose TypeScript helpers and external CLI/SDK extensions live in `libs/tsutils/` rather than `libs/testutils/`:
+General-purpose TypeScript helpers and external CLI/SDK wrappers live in `libs/tsutils/` rather than `libs/testutils/`:
 
 - `process.ts`: `execProcess` subprocess runner and `CommandResult` type.
 - `fs.ts`: `sha256`, `slugify`, `hostCIPlatform`, `pathExists`.
-- `gcsx.ts`: GCS and Pulumi backend helpers (`readGcsObject`, `readGcsBucketLabel`, `assertGcsBucketDeleted`, `assertSavedPulumiState`, `destroyPulumiStack`, `patchManifestInfra`, `resolveLiveGcpConfig`).
+- `gcsx.ts`: GCS and Pulumi backend helpers (`readGcsObject`, `assertSavedPulumiState`, `destroyPulumiStack`, `resolveLiveGcpConfig`).
 - `ghx.ts`: GitHub CLI helpers (`fixtureGithubRepo`, `assertPrivateFixtureRepo`, `deleteGithubBranch`, `deleteGithubReleaseAndTag`).
 
-CLI and simple SDK wrapper modules use the `x` suffix (`ghx.ts`, `gcsx.ts`, matching Go's `pulumix.go` and `fnoxx.go`) to mark external tool boundaries.
+CLI and SDK wrappers use the `x` suffix (`ghx.ts`, `gcsx.ts`, matching Go's `pulumix.go` and `fnoxx.go`) to mark external tool boundaries.
 
 ## References
 
 - [E2E guide](../../e2e/README.md)
-- [Local env files architecture](./secrets.md)
+- [Secrets module](./secrets.md)
+- [Architecture overview](index.md)
