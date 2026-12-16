@@ -827,11 +827,18 @@ exit 0
           );
           await chmod(pulumiShim, 0o755);
 
+          const adcFile = join(h.outputDir, "adc.json");
+          await writeFile(adcFile, '{"type":"service_account"}\n');
+          const replayEnv = {
+            PATH: `${shimBin}:${process.env.PATH ?? ""}`,
+            GOOGLE_APPLICATION_CREDENTIALS: adcFile,
+          };
+
           await h.pm(["infra", "setup", "--env", "shared"], {
-            env: { PATH: `${shimBin}:${process.env.PATH ?? ""}` },
+            env: replayEnv,
           });
           await h.pm(["infra", "plan", "--env", "shared"], {
-            env: { PATH: `${shimBin}:${process.env.PATH ?? ""}` },
+            env: replayEnv,
           });
           pulumiCalls = await readFile(captureLog, "utf8");
 
